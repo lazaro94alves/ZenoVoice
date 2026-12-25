@@ -1,8 +1,5 @@
 package com.lazaro.zenovoice
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -10,8 +7,8 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import android.text.TextUtils
-import androidx.core.app.NotificationCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -22,6 +19,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
+            val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
             when (call.method) {
                 "isNotificationServiceEnabled" -> {
                     result.success(isNotificationListenerEnabled())
@@ -41,8 +39,39 @@ class MainActivity : FlutterActivity() {
                     startActivity(intent)
                     result.success(true)
                 }
+                "setTimerState" -> {
+                    val expiry = (call.argument<Number>("expiryMillis") ?: 0L).toLong()
+                    val activated = (call.argument<Number>("activatedAt") ?: 0L).toLong()
+                    val lang = call.argument<String>("lang") ?: "en"
+                    val expTitle = call.argument<String>("expiredTitle") ?: "AlertVoice Paused • Time Expired"
+                    val expBody = call.argument<String>("expiredBody") ?: "Tap to reactivate."
+                    prefs.edit()
+                        .putLong("expiry_millis", expiry)
+                        .putLong("activated_at", activated)
+                        .putString("app_lang", lang)
+                        .putString("expired_title", expTitle)
+                        .putString("expired_body", expBody)
+                        .apply()
+                    if (expiry > System.currentTimeMillis()) {
+                        ExpiryAlarmReceiver.scheduleExpiryAlarm(this, expiry)
+                        rebindListener()
+                    } else {
+                        ExpiryAlarmReceiver.cancelExpiryAlarm(this)
+                    }
+                    result.success(true)
+                }
+                "getTimerState" -> {
+                    val expiry = prefs.getLong("expiry_millis", 0L)
+                    result.success(expiry)
+                }
+                "syncLang" -> {
+                    val lang = call.argument<String>("lang") ?: "en"
+                    prefs.edit().putString("app_lang", lang).apply()
+                    result.success(true)
+                }
+
                 "testVoice" -> {
-                    val text = call.argument<String>("text") ?: "ZenoVoice"
+                    val text = call.argument<String>("text") ?: "AlertVoice"
                     val lang = call.argument<String>("lang") ?: "en"
                     val intent = Intent(this, WhatsAppNotificationService::class.java).apply {
                         action = "ACTION_TEST_VOICE"
@@ -60,13 +89,13 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "showSilentExpiredNotification" -> {
-                    val title = call.argument<String>("title") ?: "ZenoVoice Paused"
+                    val title = call.argument<String>("title") ?: "AlertVoice Paused"
                     val body = call.argument<String>("body") ?: "Tap to reactivate."
-                    showSilentNotification(title, body)
+                    ExpiryAlarmReceiver.showSilentNotification(this, title, body)
                     result.success(true)
                 }
                 "setMediaVolume" -> {
-                    val level = call.argument<Double>("level") ?: 0.8
+                    val level = call.argument<Double>("level") ?: 0.85
                     val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
                     val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                     val target = (level * max).toInt().coerceIn(0, max)
@@ -77,6 +106,17 @@ class MainActivity : FlutterActivity() {
             }
         }
     }
+
+    private fun rebindListener() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                NotificationListenerService.requestRebind(
+                    ComponentName(this, WhatsAppNotificationService::class.java)
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
     private fun isNotificationListenerEnabled(): Boolean {
         val flat = Settings.Secure.getString(contentResolver, "enabled_notification_listeners")
         if (!TextUtils.isEmpty(flat)) {
@@ -89,42 +129,5 @@ class MainActivity : FlutterActivity() {
             }
         }
         return false
-    }
-
-    private fun showSilentNotification(title: String, body: String) {
-        val channelId = "zenovoice_silent_channel"
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                channelId,
-                "ZenoVoice Status",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                setSound(null, null)
-                enableVibration(false)
-                enableLights(false)
-            }
-            manager.createNotificationChannel(channel)
-        }
-
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val notification = NotificationCompat.Builder(this, channelId)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle(title)
-            .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setSilent(true)
-            .setAutoCancel(true)
-            .setContentIntent(pendingIntent)
-            .build()
-
-        manager.notify(1001, notification)
     }
 }
