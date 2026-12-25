@@ -2,27 +2,30 @@ package com.lazaro.zenovoice
 
 import android.app.Notification
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.speech.tts.Voice
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.content.Intent
-import android.provider.Settings
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.OnInitListener {
@@ -33,16 +36,38 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var isSpeaking = false
     private var lastSender = ""
     private var lastMessageTime = 0L
-    private var lastNotificationKey = ""
-    private var lastNotificationTimestamp = 0L
+    private var lastCallLockKey = ""
+    private var lastCallLockTime = 0L
+    private val recentlyCanceledKeys = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var floatingView: View? = null
     private var windowManager: WindowManager? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private val audioSessionId = 48291
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        tts = TextToSpeech(this, this, "com.google.android.tts")
+        initTtsEngine(true)
+        try {
+            loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
+                setTargetGain(950)
+                enabled = true
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun initTtsEngine(useGoogleEngine: Boolean) {
+        try {
+            tts?.shutdown()
+            tts = if (useGoogleEngine) {
+                TextToSpeech(this, this, "com.google.android.tts")
+            } else {
+                TextToSpeech(this, this)
+            }
+        } catch (_: Exception) {
+            if (useGoogleEngine) initTtsEngine(false)
+        }
     }
 
     override fun onInit(status: Int) {
@@ -70,13 +95,15 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                     }
                 }
             })
+        } else {
+            mainHandler.postDelayed({ initTtsEngine(false) }, 1200L)
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "ACTION_TEST_VOICE" -> {
-                val text = intent.getStringExtra("text") ?: "ZenoVoice active"
+                val text = intent.getStringExtra("text") ?: "AlertVoice"
                 speechQueue.add(text)
                 if (!isSpeaking) processNextInQueue()
             }
@@ -85,28 +112,42 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         return START_STICKY
     }
 
+    override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
+        if (reason == REASON_APP_CANCEL && sbn != null) {
+            recentlyCanceledKeys[sbn.key] = System.currentTimeMillis()
+        }
+    }
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val pkg = sbn?.packageName ?: return
         if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
-
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val expiryMillis = prefs.getLong("flutter.expiry_millis", 0L)
-        if (System.currentTimeMillis() > expiryMillis) return
-
-        val extras = sbn.notification?.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
-
-        if (title.isEmpty() || text.isEmpty()) return
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
 
-        val dedupKey = "$pkg|$title|$text"
+        val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+        val expiryMillis = prefs.getLong("expiry_millis", 0L)
+        val activatedAt = prefs.getLong("activated_at", 0L)
         val now = System.currentTimeMillis()
-        if (dedupKey == lastNotificationKey && (now - lastNotificationTimestamp) < 2500L) return
-        lastNotificationKey = dedupKey
-        lastNotificationTimestamp = now
 
+        recentlyCanceledKeys.entries.removeIf { (now - it.value) > 10000L }
+
+        if (now > expiryMillis) return
+        if (sbn.postTime < activatedAt) return
+
+        val extras = sbn.notification?.extras ?: return
+        var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
+        var text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
+
+        if (title.isEmpty() || text.isEmpty()) return
+        val lowerTitle = title.lowercase()
         val lowerText = text.lowercase()
+
+        if (lowerTitle == "whatsapp" || lowerTitle == "whatsapp business" ||
+            lowerTitle == "você" || lowerTitle == "you" || lowerTitle == "tú") return
+
+        if (lowerText.contains("procurando novas mensagens") || lowerText.contains("checking for new messages") ||
+            lowerText.contains("buscando mensajes") || lowerText.contains("whatsapp web") ||
+            lowerText.contains("criptografia") || lowerText.contains("encrypted") ||
+            lowerText.contains("backup")) return
+
         val isStatusReaction = lowerText.contains("reagiu") || lowerText.contains("reacted") ||
             lowerText.contains("reaccionó") || lowerText.contains("curtiu seu status") ||
             lowerText.contains("liked your status") || lowerText.contains("le gustó tu estado")
@@ -115,72 +156,109 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val isGroup = title.contains(":") || extras.getBoolean("android.isGroupConversation", false)
         if (isGroup) return
 
-        val lang = prefs.getString("flutter.app_lang", "en") ?: "en"
-        val isUnknown = isUnknownPhoneNumber(title)
-        val isVideoCall = lowerText.contains("vídeo") || lowerText.contains("video")
-        val isVoiceCall = !isVideoCall && (lowerText.contains("chamada de voz") ||
-            lowerText.contains("voice call") || lowerText.contains("llamada") ||
-            lowerText.contains("ligação"))
+        val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (!messages.isNullOrEmpty()) {
+            val lastBundle = messages.last() as? Bundle
+            val msgTime = lastBundle?.getLong("time", sbn.postTime) ?: sbn.postTime
+            if (msgTime < activatedAt) return
+            val senderName = lastBundle?.getCharSequence("sender")?.toString()?.trim()
+            if (senderName != null && (senderName.isEmpty() ||
+                senderName.equals("você", true) || senderName.equals("you", true) || senderName.equals("tú", true))) {
+                return
+            }
+            val msgText = lastBundle?.getCharSequence("text")?.toString()?.trim()
+            if (!msgText.isNullOrEmpty()) text = msgText
+        }
 
-        val spokenText = buildSpokenPhrase(lang, title, text, isUnknown, isVoiceCall, isVideoCall, now)
+        val combined = "${title.lowercase()} ${text.lowercase()}"
+        val isVideoCall = combined.contains("vídeo") || combined.contains("video")
+        val isVoiceCall = !isVideoCall && (combined.contains("chamada de voz") ||
+            combined.contains("voice call") || combined.contains("llamada") ||
+            combined.contains("ligação"))
+
+        val titleIsCallLabel = lowerTitle.contains("chamada") || lowerTitle.contains("ligação") ||
+            lowerTitle.contains("call") || lowerTitle.contains("llamada") || lowerTitle.contains("videollamada")
+        val realSender = if (titleIsCallLabel) text else title
+
+        val callType = when {
+            isVideoCall -> "VIDEO"
+            isVoiceCall -> "VOICE"
+            else -> "MSG"
+        }
+
+        if (callType != "MSG") {
+            val lockKey = "$realSender|$callType"
+            if (lockKey == lastCallLockKey && (now - lastCallLockTime) < 15000L) return
+            lastCallLockKey = lockKey
+            lastCallLockTime = now
+        }
+
+        val lang = prefs.getString("app_lang", "en") ?: "en"
+        val isUnknown = isUnknownPhoneNumber(realSender)
+        val cleanName = sanitizeContactName(realSender)
+        if (!isUnknown && cleanName.isEmpty()) return
+
+        val spokenText = buildSpokenPhrase(lang, cleanName, isUnknown, isVoiceCall, isVideoCall)
         if (spokenText.isEmpty()) return
 
-        val delay = if (isVoiceCall || isVideoCall) 2200L else 1600L
+        val notifKey = sbn.key
+        val delay = if (isVoiceCall || isVideoCall) 2200L else 1200L
         mainHandler.postDelayed({
+            val canceledAt = recentlyCanceledKeys[notifKey]
+            if (canceledAt != null && (System.currentTimeMillis() - canceledAt) < 1500L) return@postDelayed
             waitForRingtoneAndSpeak(spokenText)
         }, delay)
     }
 
-    private fun isUnknownPhoneNumber(title: String): Boolean {
-        val cleaned = title.replace(Regex("[+\\s\\-()\\u200E\\u200F]"), "")
+    private fun isUnknownPhoneNumber(raw: String): Boolean {
+        val cleaned = raw.replace(Regex("[+\\s\\-()\\u200E\\u200F]"), "")
         return cleaned.length >= 7 && cleaned.all { it.isDigit() }
     }
 
-    private fun buildSpokenPhrase(
-        lang: String, title: String, text: String,
-        isUnknown: Boolean, isVoiceCall: Boolean, isVideoCall: Boolean, now: Long
-    ): String {
-        val sameSenderRecently = (title == lastSender) && ((now - lastMessageTime) < 15000L)
-        lastSender = title
-        lastMessageTime = now
+    private fun sanitizeContactName(raw: String): String {
+        return raw.replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
 
+    private fun buildSpokenPhrase(
+        lang: String, cleanName: String,
+        isUnknown: Boolean, isVoiceCall: Boolean, isVideoCall: Boolean
+    ): String {
         if (isUnknown) {
             return when (lang) {
                 "pt" -> when {
-                    isVideoCall -> "Um número desconhecido fez uma ligação de vídeo no WhatsApp."
-                    isVoiceCall -> "Um número desconhecido te ligou no WhatsApp."
-                    else -> "Um número desconhecido te enviou uma mensagem no WhatsApp."
+                    isVideoCall -> "Uma nova vídeo chamada desconhecida"
+                    isVoiceCall -> "Uma nova ligação desconhecida"
+                    else -> "Uma nova mensagem desconhecida"
                 }
                 "es" -> when {
-                    isVideoCall -> "Un número desconocido hizo una videollamada en WhatsApp."
-                    isVoiceCall -> "Un número desconocido te llamó en WhatsApp."
-                    else -> "Un número desconocido te envió un mensaje en WhatsApp."
+                    isVideoCall -> "Una nueva videollamada desconocida"
+                    isVoiceCall -> "Una nueva llamada desconocida"
+                    else -> "Un nuevo mensaje desconocido"
                 }
                 else -> when {
-                    isVideoCall -> "An unknown number made a video call on WhatsApp."
-                    isVoiceCall -> "An unknown number called you on WhatsApp."
-                    else -> "An unknown number sent you a message on WhatsApp."
+                    isVideoCall -> "A new unknown video call"
+                    isVoiceCall -> "A new unknown call"
+                    else -> "A new unknown message"
                 }
             }
         }
         return when (lang) {
             "pt" -> when {
-                isVideoCall -> "Ligação de vídeo de $title no WhatsApp."
-                isVoiceCall -> "Ligação de voz de $title no WhatsApp."
-                sameSenderRecently -> text
-                else -> "Mensagem de $title: $text"
+                isVideoCall -> "Uma nova vídeo chamada de $cleanName"
+                isVoiceCall -> "Uma nova ligação de $cleanName"
+                else -> "Uma nova mensagem de $cleanName"
             }
             "es" -> when {
-                isVideoCall -> "Videollamada de $title en WhatsApp."
-                isVoiceCall -> "Llamada de $title en WhatsApp."
-                sameSenderRecently -> text
-                else -> "Mensaje de $title: $text"
+                isVideoCall -> "Una nueva videollamada de $cleanName"
+                isVoiceCall -> "Una nueva llamada de $cleanName"
+                else -> "Un nuevo mensaje de $cleanName"
             }
             else -> when {
-                isVideoCall -> "Video call from $title on WhatsApp."
-                isVoiceCall -> "Voice call from $title on WhatsApp."
-                sameSenderRecently -> text
-                else -> "Message from $title: $text"
+                isVideoCall -> "A new video call from $cleanName"
+                isVoiceCall -> "A new call from $cleanName"
+                else -> "A new message from $cleanName"
             }
         }
     }
@@ -195,6 +273,25 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (!isSpeaking) processNextInQueue()
     }
 
+    private fun selectBestFemaleVoice(locale: Locale) {
+        try {
+            val voices = tts?.voices ?: return
+            val langVoices = voices.filter {
+                it.locale.language.equals(locale.language, true) &&
+                (!it.locale.country.equals("PT", true) || !locale.language.equals("pt", true))
+            }
+            val best = langVoices.firstOrNull {
+                val n = it.name.lowercase()
+                (n.contains("afs") || n.contains("ptd") || n.contains("sfg") || n.contains("tpf") || n.contains("female")) &&
+                n.contains("network")
+            } ?: langVoices.firstOrNull {
+                val n = it.name.lowercase()
+                n.contains("network") && !n.contains("male") && !n.contains("jab") && !n.contains("wrd")
+            } ?: langVoices.firstOrNull()
+            if (best != null) tts?.voice = best
+        } catch (_: Exception) {}
+    }
+
     private fun processNextInQueue() {
         val nextPhrase = speechQueue.poll() ?: run {
             hideFloatingBar()
@@ -202,16 +299,17 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         }
         if (!isTtsReady || tts == null) return
 
-        val prefs = getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
-        val lang = prefs.getString("flutter.app_lang", "en") ?: "en"
+        val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+        val lang = prefs.getString("app_lang", "en") ?: "en"
         val locale = when (lang) {
             "pt" -> Locale("pt", "BR")
             "es" -> Locale("es", "ES")
             else -> Locale.US
         }
         tts?.language = locale
-        tts?.setPitch(1.05f)
-        tts?.setSpeechRate(1.0f)
+        selectBestFemaleVoice(locale)
+        tts?.setPitch(1.03f)
+        tts?.setSpeechRate(0.98f)
 
         val attrs = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -221,9 +319,11 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+            putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, audioSessionId)
+            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
         isSpeaking = true
-        tts?.speak(nextPhrase, TextToSpeech.QUEUE_FLUSH, params, "zeno_${System.currentTimeMillis()}")
+        tts?.speak(nextPhrase, TextToSpeech.QUEUE_FLUSH, params, "alert_${System.currentTimeMillis()}")
     }
 
     private fun stopAndClearAll() {
@@ -238,22 +338,23 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(36, 20, 28, 20)
+            setPadding(24, 14, 20, 14)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#075E54"))
-                cornerRadius = 60f
-                setStroke(3, Color.parseColor("#25D366"))
+                cornerRadius = 50f
+                setStroke(2, Color.parseColor("#25D366"))
             }
         }
         val label = TextView(this).apply {
-            text = "🔊  ZenoVoice  •  •••"
+            text = "🔊 AlertVoice"
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 12f
         }
         val closeBtn = TextView(this).apply {
-            text = "   ✕"
+            text = "  ✕"
             setTextColor(Color.parseColor("#FFCDD2"))
-            textSize = 18f
+            textSize = 16f
+            setPadding(12, 4, 8, 4)
             setOnClickListener { stopAndClearAll() }
         }
         layout.addView(label)
@@ -270,8 +371,9 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = 90
+            gravity = Gravity.TOP or Gravity.END
+            x = 18
+            y = 135
         }
         floatingView = layout
         try { windowManager?.addView(layout, params) } catch (_: Exception) {}
@@ -286,6 +388,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
     override fun onDestroy() {
         stopAndClearAll()
+        try { loudnessEnhancer?.release() } catch (_: Exception) {}
         tts?.shutdown()
         super.onDestroy()
     }
