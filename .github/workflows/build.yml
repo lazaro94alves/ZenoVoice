@@ -21,19 +21,37 @@ jobs:
           flutter-version: '3.29.0'
           channel: 'stable'
 
-      - name: Generate Android scaffold and fix configs
+      - name: Generate clean Android scaffold and Manifest
         run: |
+          rm -f android/app/src/main/AndroidManifest.xml
           flutter create --platforms=android --org com.lazaro --project-name zenovoice .
           python3 -c '
           import os, re
           p = "android/app/src/main/AndroidManifest.xml"
-          uri = "http" + "://" + "schemas.android" + ".com/apk/res/android"
-          open(p, "w").write(open(p).read().replace("http://android.com", uri))
+          txt = open(p).read()
+          perms = """    <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+              <uses-permission android:name="android.permission.WAKE_LOCK" />
+              <application"""
+          txt = txt.replace("<application", perms, 1)
+          svc = """        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713" />
+                  <service android:name=".WhatsAppNotificationService" android:label="ZenoVoice Reader" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.service.notification.NotificationListenerService" />
+                      </intent-filter>
+                  </service>
+              </application>"""
+          txt = txt.replace("</application>", svc, 1)
+          txt = re.sub(r"android:label=\"[^\"]+\"", "android:label=\"ZenoVoice\"", txt, 1)
+          open(p, "w").write(txt)
           s = "android/settings.gradle.kts"
           if os.path.exists(s):
-              txt = open(s).read()
-              txt = re.sub(r"id\(\"org\.jetbrains\.kotlin\.android\"\)\s+version\s+\"[^\"]+\"", "id(\"org.jetbrains.kotlin.android\") version \"2.1.0\"", txt)
-              open(s, "w").write(txt)
+              st = open(s).read()
+              st = re.sub(r"id\(\"org\.jetbrains\.kotlin\.android\"\)\s+version\s+\"[^\"]+\"", "id(\"org.jetbrains.kotlin.android\") version \"2.1.0\"", st)
+              open(s, "w").write(st)
           '
 
       - name: Generate App Icon from Logo
