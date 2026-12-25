@@ -8,18 +8,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await MobileAds.instance.initialize();
-  runApp(const ZenoVoiceApp());
+  runApp(const AlertVoiceApp());
 }
 
-class ZenoVoiceApp extends StatefulWidget {
-  const ZenoVoiceApp({super.key});
+class AlertVoiceApp extends StatefulWidget {
+  const AlertVoiceApp({super.key});
   @override
-  State<ZenoVoiceApp> createState() => _ZenoVoiceAppState();
+  State<AlertVoiceApp> createState() => _AlertVoiceAppState();
 }
 
-class _ZenoVoiceAppState extends State<ZenoVoiceApp> {
+class _AlertVoiceAppState extends State<AlertVoiceApp> {
+  static const _channel = MethodChannel('com.lazaro.zenovoice/native');
   String _lang = 'en';
   bool _isDark = true;
+  int _initialExpiry = 0;
   bool _loaded = false;
 
   @override
@@ -30,9 +32,11 @@ class _ZenoVoiceAppState extends State<ZenoVoiceApp> {
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
+    final expiry = await _channel.invokeMethod<int>('getTimerState') ?? 0;
     setState(() {
       _lang = prefs.getString('app_lang') ?? 'en';
       _isDark = prefs.getBool('is_dark') ?? true;
+      _initialExpiry = expiry;
       _loaded = true;
     });
   }
@@ -40,6 +44,7 @@ class _ZenoVoiceAppState extends State<ZenoVoiceApp> {
   Future<void> _setLang(String code) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('app_lang', code);
+    await _channel.invokeMethod('syncLang', {'lang': code});
     setState(() => _lang = code);
   }
 
@@ -52,9 +57,10 @@ class _ZenoVoiceAppState extends State<ZenoVoiceApp> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded) return const SizedBox.shrink();
+    final isAlreadyActive = _initialExpiry > DateTime.now().millisecondsSinceEpoch;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      title: 'ZenoVoice',
+      title: 'AlertVoice',
       theme: ThemeData(
         brightness: _isDark ? Brightness.dark : Brightness.light,
         scaffoldBackgroundColor: _isDark ? const Color(0xFF0B141A) : const Color(0xFFF4F7F6),
@@ -64,12 +70,20 @@ class _ZenoVoiceAppState extends State<ZenoVoiceApp> {
         ),
         useMaterial3: true,
       ),
-      home: WelcomeLanguageScreen(
-        lang: _lang,
-        isDark: _isDark,
-        onLangChanged: _setLang,
-        onToggleTheme: _toggleTheme,
-      ),
+      home: isAlreadyActive
+          ? ActiveCountdownScreen(
+              lang: _lang,
+              isDark: _isDark,
+              initialExpiry: _initialExpiry,
+              onLangChanged: _setLang,
+              onToggleTheme: _toggleTheme,
+            )
+          : WelcomeScreen(
+              lang: _lang,
+              isDark: _isDark,
+              onLangChanged: _setLang,
+              onToggleTheme: _toggleTheme,
+            ),
     );
   }
 }
@@ -81,25 +95,27 @@ class AppStrings {
       'choose_lang': 'Choose your language',
       'continue': 'Continue',
       'privacy': 'Privacy Policy',
-      'privacy_body': 'ZenoVoice processes incoming private chat and missed call notifications locally in temporary memory solely to read them aloud. No messages, contacts, or audio are ever stored or sent to external servers. Independent utility app not affiliated with WhatsApp or Meta.',
+      'privacy_body': 'AlertVoice processes incoming private chat and missed call alerts locally in temporary memory solely to announce sender names aloud. Message content, contacts, and audio are never read, stored, or sent to external servers. Independent utility app not affiliated with WhatsApp or Meta.',
       'perm_title': 'Required Permissions',
-      'perm_desc': 'Grant these permissions once so ZenoVoice can read private alerts and show the floating stop bar.',
-      'perm_notif': '1. Notification Access',
+      'perm_desc': 'Grant these permissions once so AlertVoice can announce private alerts and show the floating stop bar.',
+      'perm_notif': '1. Notification Access (AlertVoice)',
       'perm_overlay': '2. Floating Stop Bar Overlay',
       'perm_alert': '3. Silent Status Notification',
       'granted': 'Granted ✓',
       'grant': 'Enable',
-      'next': 'Open Control Panel',
-      'active_title': 'Voice Reader Active',
-      'paused_title': 'Voice Reader Paused',
+      'next': 'Continue to Activation',
+      'select_plan': 'Select Free Activation Time',
       'volume': 'Media Voice Volume',
       'test_voice': 'Test Female Voice',
-      'test_phrase': 'Hello! ZenoVoice is active and ready to read your private messages.',
+      'test_phrase': 'A new message from AlertVoice',
       'plan_24h': '24 Hours (1 Ad)',
       'plan_3d': '3 Days (3 Ads)',
       'plan_7d': '7 Days (5 Ads)',
-      'turn_off': 'Turn Off Voice Reader',
-      'expired_title': 'ZenoVoice Paused • Time Expired',
+      'active_title': 'AlertVoice Active',
+      'remaining': 'Remaining Time',
+      'turn_off': 'Turn Off',
+      'restart': 'Restart',
+      'expired_title': 'AlertVoice Paused • Time Expired',
       'expired_body': 'Your voice reader timer has ended. Tap to reactivate for 1, 3, or 7 days.',
       'ad_loading': 'Loading rewarded ad, please wait...',
     },
@@ -108,25 +124,27 @@ class AppStrings {
       'choose_lang': 'Escolha seu idioma',
       'continue': 'Continuar',
       'privacy': 'Política de Privacidade',
-      'privacy_body': 'O ZenoVoice processa notificações de mensagens privadas e ligações perdidas apenas na memória temporária do aparelho para lê-las em voz alta. Nenhuma mensagem, contato ou áudio é salvo ou enviado para servidores. Aplicativo independente sem vínculo com WhatsApp ou Meta.',
+      'privacy_body': 'O AlertVoice processa alertas de mensagens privadas e ligações perdidas apenas na memória temporária do aparelho para anunciar quem entrou em contato. O conteúdo das mensagens e seus contatos nunca são lidos, salvos ou enviados para servidores. Aplicativo independente sem vínculo com WhatsApp ou Meta.',
       'perm_title': 'Permissões Necessárias',
-      'perm_desc': 'Libere estas permissões apenas na primeira vez para ler mensagens privadas e exibir a barra flutuante.',
-      'perm_notif': '1. Acesso às Notificações',
-      'perm_overlay': '2. Barra Flutuante no Topo',
+      'perm_desc': 'Libere estas permissões apenas na primeira vez para anunciar alertas privados e exibir a barra flutuante.',
+      'perm_notif': '1. Acesso às Notificações (AlertVoice)',
+      'perm_overlay': '2. Barra Flutuante à Direita',
       'perm_alert': '3. Notificação Silenciosa de Status',
       'granted': 'Ativado ✓',
       'grant': 'Ativar',
-      'next': 'Abrir Painel Principal',
-      'active_title': 'Leitor de Voz Ativo',
-      'paused_title': 'Leitor de Voz Pausado',
+      'next': 'Ir para Ativação',
+      'select_plan': 'Escolha o Tempo Grátis',
       'volume': 'Volume da Voz (Mídia)',
       'test_voice': 'Testar Voz Feminina',
-      'test_phrase': 'Olá! O ZenoVoice está ativo e pronto para ler suas mensagens privadas.',
+      'test_phrase': 'Uma nova mensagem de AlertVoice',
       'plan_24h': '24 Horas (1 Anúncio)',
       'plan_3d': '3 Dias (3 Anúncios)',
       'plan_7d': '7 Dias (5 Anúncios)',
-      'turn_off': 'Desligar Leitor de Voz',
-      'expired_title': 'ZenoVoice Pausado • Tempo Expirado',
+      'active_title': 'AlertVoice Ativo',
+      'remaining': 'Tempo Restante',
+      'turn_off': 'Desligar',
+      'restart': 'Reiniciar',
+      'expired_title': 'AlertVoice Pausado • Tempo Expirado',
       'expired_body': 'Seu tempo de leitura por voz terminou. Toque para reativar por 1, 3 ou 7 dias.',
       'ad_loading': 'Carregando anúncio premiado, aguarde...',
     },
@@ -135,25 +153,27 @@ class AppStrings {
       'choose_lang': 'Elige tu idioma',
       'continue': 'Continuar',
       'privacy': 'Política de Privacidad',
-      'privacy_body': 'ZenoVoice procesa notificaciones de chats privados y llamadas perdidas localmente en memoria temporal solo para leerlas en voz alta. Nunca se guardan ni envían mensajes o contactos a servidores. Aplicación independiente sin afiliación con WhatsApp o Meta.',
+      'privacy_body': 'AlertVoice procesa alertas de chats privados y llamadas perdidas localmente en memoria temporal solo para anunciar quién te contactó. El contenido de los mensajes y tus contactos nunca se leen, guardan ni envían a servidores. Aplicación independiente sin afiliación con WhatsApp o Meta.',
       'perm_title': 'Permisos Necesarios',
-      'perm_desc': 'Concede estos permisos una sola vez para leer alertas privadas y mostrar la barra flotante.',
-      'perm_notif': '1. Acceso a Notificaciones',
-      'perm_overlay': '2. Barra Flotante Superior',
+      'perm_desc': 'Concede estos permisos una sola vez para anunciar alertas privadas y mostrar la barra flotante.',
+      'perm_notif': '1. Acceso a Notificaciones (AlertVoice)',
+      'perm_overlay': '2. Barra Flotante a la Derecha',
       'perm_alert': '3. Notificación Silenciosa de Estado',
       'granted': 'Activado ✓',
       'grant': 'Activar',
-      'next': 'Abrir Panel Principal',
-      'active_title': 'Lector de Voz Activo',
-      'paused_title': 'Lector de Voz Pausado',
+      'next': 'Ir a Activación',
+      'select_plan': 'Elige tu Tiempo Gratis',
       'volume': 'Volumen de Voz (Multimedia)',
       'test_voice': 'Probar Voz Femenina',
-      'test_phrase': '¡Hola! ZenoVoice está activo y listo para leer tus mensajes privados.',
+      'test_phrase': 'Un nuevo mensaje de AlertVoice',
       'plan_24h': '24 Horas (1 Anuncio)',
       'plan_3d': '3 Días (3 Anuncios)',
       'plan_7d': '7 Días (5 Anuncios)',
-      'turn_off': 'Apagar Lector de Voz',
-      'expired_title': 'ZenoVoice Pausado • Tiempo Expirado',
+      'active_title': 'AlertVoice Activo',
+      'remaining': 'Tiempo Restante',
+      'turn_off': 'Apagar',
+      'restart': 'Reiniciar',
+      'expired_title': 'AlertVoice Pausado • Tiempo Expirado',
       'expired_body': 'Tu tiempo de lectura por voz terminó. Toca para reactivar por 1, 3 o 7 días.',
       'ad_loading': 'Cargando anuncio premiado, espera...',
     },
@@ -194,7 +214,7 @@ class _BottomBannerWidgetState extends State<BottomBannerWidget> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_ready || _banner == null) return const SizedBox(height: 50);
+    if (!_ready || _banner == null) return const SizedBox(height: 52);
     return SizedBox(
       height: _banner!.size.height.toDouble(),
       width: _banner!.size.width.toDouble(),
@@ -202,13 +222,13 @@ class _BottomBannerWidgetState extends State<BottomBannerWidget> {
     );
   }
 }
-class WelcomeLanguageScreen extends StatelessWidget {
+class WelcomeScreen extends StatelessWidget {
   final String lang;
   final bool isDark;
   final Function(String) onLangChanged;
   final VoidCallback onToggleTheme;
 
-  const WelcomeLanguageScreen({
+  const WelcomeScreen({
     super.key,
     required this.lang,
     required this.isDark,
@@ -224,9 +244,29 @@ class WelcomeLanguageScreen extends StatelessWidget {
 
     if (!context.mounted) return;
     if (notifOk && overlayOk && alertOk) {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => ControlPanelScreen(lang: lang, isDark: isDark)));
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PlanActivationScreen(
+            lang: lang,
+            isDark: isDark,
+            onLangChanged: onLangChanged,
+            onToggleTheme: onToggleTheme,
+          ),
+        ),
+      );
     } else {
-      Navigator.push(context, MaterialPageRoute(builder: (_) => PermissionsScreen(lang: lang, isDark: isDark)));
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => PermissionsScreen(
+            lang: lang,
+            isDark: isDark,
+            onLangChanged: onLangChanged,
+            onToggleTheme: onToggleTheme,
+          ),
+        ),
+      );
     }
   }
 
@@ -246,67 +286,75 @@ class WelcomeLanguageScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        actions: [
-          IconButton(
-            icon: Icon(isDark ? Icons.wb_sunny_rounded : Icons.nightlight_round),
-            onPressed: onToggleTheme,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  children: [
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(28),
-                      child: Image.asset('assets/imagem_512x512-1.png', width: 115, height: 115),
-                    ),
-                    const SizedBox(height: 16),
-                    const Text('ZenoVoice', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Text(AppStrings.t(lang, 'subtitle'), textAlign: TextAlign.center),
-                    const SizedBox(height: 28),
-                    Text(AppStrings.t(lang, 'choose_lang'), style: const TextStyle(fontWeight: FontWeight.w600)),
-                    const SizedBox(height: 12),
-                    Wrap(
-                      spacing: 10,
-                      children: [
-                        ChoiceChip(label: const Text('English'), selected: lang == 'en', onSelected: (_) => onLangChanged('en')),
-                        ChoiceChip(label: const Text('Português'), selected: lang == 'pt', onSelected: (_) => onLangChanged('pt')),
-                        ChoiceChip(label: const Text('Español'), selected: lang == 'es', onSelected: (_) => onLangChanged('es')),
-                      ],
-                    ),
-                    const SizedBox(height: 30),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF25D366),
-                          foregroundColor: Colors.black,
-                        ),
-                        onPressed: () => _goNext(context),
-                        child: Text(AppStrings.t(lang, 'continue'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextButton(
-                      onPressed: () => _showPrivacy(context),
-                      child: Text(AppStrings.t(lang, 'privacy')),
-                    ),
-                  ],
+      body: SafeArea(
+        top: true,
+        bottom: true,
+        child: Column(
+          children: [
+            Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 8, right: 12),
+                child: IconButton(
+                  icon: Icon(isDark ? Icons.wb_sunny_rounded : Icons.nightlight_round),
+                  onPressed: onToggleTheme,
                 ),
               ),
             ),
-          ),
-          const BottomBannerWidget(),
-        ],
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  child: Column(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(28),
+                        child: Image.asset('assets/imagem_512x512-1.png', width: 112, height: 112),
+                      ),
+                      const SizedBox(height: 14),
+                      const Text('AlertVoice', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
+                      const SizedBox(height: 6),
+                      Text(AppStrings.t(lang, 'subtitle'), textAlign: TextAlign.center),
+                      const SizedBox(height: 24),
+                      Text(AppStrings.t(lang, 'choose_lang'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 10,
+                        children: [
+                          ChoiceChip(label: const Text('English'), selected: lang == 'en', onSelected: (_) => onLangChanged('en')),
+                          ChoiceChip(label: const Text('Português'), selected: lang == 'pt', onSelected: (_) => onLangChanged('pt')),
+                          ChoiceChip(label: const Text('Español'), selected: lang == 'es', onSelected: (_) => onLangChanged('es')),
+                        ],
+                      ),
+                      const SizedBox(height: 28),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 52,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF25D366),
+                            foregroundColor: Colors.black,
+                          ),
+                          onPressed: () => _goNext(context),
+                          child: Text(AppStrings.t(lang, 'continue'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      TextButton(
+                        onPressed: () => _showPrivacy(context),
+                        child: Text(AppStrings.t(lang, 'privacy')),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(bottom: 6),
+              child: BottomBannerWidget(),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -315,7 +363,16 @@ class WelcomeLanguageScreen extends StatelessWidget {
 class PermissionsScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
-  const PermissionsScreen({super.key, required this.lang, required this.isDark});
+  final Function(String) onLangChanged;
+  final VoidCallback onToggleTheme;
+
+  const PermissionsScreen({
+    super.key,
+    required this.lang,
+    required this.isDark,
+    required this.onLangChanged,
+    required this.onToggleTheme,
+  });
 
   @override
   State<PermissionsScreen> createState() => _PermissionsScreenState();
@@ -379,101 +436,87 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     final allReady = _notifOk && _overlayOk && _alertOk;
     return Scaffold(
       appBar: AppBar(title: Text(AppStrings.t(widget.lang, 'perm_title'))),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Text(AppStrings.t(widget.lang, 'perm_desc')),
-                const SizedBox(height: 20),
-                _permTile(AppStrings.t(widget.lang, 'perm_notif'), _notifOk, () => _channel.invokeMethod('openNotificationListenerSettings')),
-                _permTile(AppStrings.t(widget.lang, 'perm_overlay'), _overlayOk, () => _channel.invokeMethod('openOverlaySettings')),
-                _permTile(AppStrings.t(widget.lang, 'perm_alert'), _alertOk, () async {
-                  await Permission.notification.request();
-                  _checkAll();
-                }),
-                const SizedBox(height: 24),
-                SizedBox(
-                  height: 52,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black),
-                    onPressed: allReady
-                        ? () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ControlPanelScreen(lang: widget.lang, isDark: widget.isDark)))
-                        : null,
-                    child: Text(AppStrings.t(widget.lang, 'next'), style: const TextStyle(fontWeight: FontWeight.bold)),
+      body: SafeArea(
+        top: true,
+        bottom: true,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  Text(AppStrings.t(widget.lang, 'perm_desc')),
+                  const SizedBox(height: 20),
+                  _permTile(AppStrings.t(widget.lang, 'perm_notif'), _notifOk, () => _channel.invokeMethod('openNotificationListenerSettings')),
+                  _permTile(AppStrings.t(widget.lang, 'perm_overlay'), _overlayOk, () => _channel.invokeMethod('openOverlaySettings')),
+                  _permTile(AppStrings.t(widget.lang, 'perm_alert'), _alertOk, () async {
+                    await Permission.notification.request();
+                    _checkAll();
+                  }),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    height: 52,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black),
+                      onPressed: allReady
+                          ? () => Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => PlanActivationScreen(
+                                    lang: widget.lang,
+                                    isDark: widget.isDark,
+                                    onLangChanged: widget.onLangChanged,
+                                    onToggleTheme: widget.onToggleTheme,
+                                  ),
+                                ),
+                              )
+                          : null,
+                      child: Text(AppStrings.t(widget.lang, 'next'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const BottomBannerWidget(),
-        ],
+            const Padding(padding: EdgeInsets.only(bottom: 6), child: BottomBannerWidget()),
+          ],
+        ),
       ),
     );
   }
 }
 
-class ControlPanelScreen extends StatefulWidget {
+class PlanActivationScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
-  const ControlPanelScreen({super.key, required this.lang, required this.isDark});
+  final Function(String) onLangChanged;
+  final VoidCallback onToggleTheme;
+
+  const PlanActivationScreen({
+    super.key,
+    required this.lang,
+    required this.isDark,
+    required this.onLangChanged,
+    required this.onToggleTheme,
+  });
 
   @override
-  State<ControlPanelScreen> createState() => _ControlPanelScreenState();
+  State<PlanActivationScreen> createState() => _PlanActivationScreenState();
 }
 
-class _ControlPanelScreenState extends State<ControlPanelScreen> {
+class _PlanActivationScreenState extends State<PlanActivationScreen> {
   static const _channel = MethodChannel('com.lazaro.zenovoice/native');
-  int _expiryMillis = 0;
-  double _volume = 0.85;
-  Timer? _timer;
+  double _volume = 0.90;
   bool _loadingAd = false;
 
   @override
   void initState() {
     super.initState();
-    _loadState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+    _loadVolume();
   }
 
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _loadState() async {
+  Future<void> _loadVolume() async {
     final prefs = await SharedPreferences.getInstance();
-    setState(() {
-      _expiryMillis = prefs.getInt('expiry_millis') ?? 0;
-      _volume = prefs.getDouble('media_vol') ?? 0.85;
-    });
-  }
-
-  Future<void> _tick() async {
-    if (_expiryMillis > 0 && DateTime.now().millisecondsSinceEpoch >= _expiryMillis) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt('expiry_millis', 0);
-      setState(() => _expiryMillis = 0);
-      await _channel.invokeMethod('stopAllVoice');
-      await _channel.invokeMethod('showSilentExpiredNotification', {
-        'title': AppStrings.t(widget.lang, 'expired_title'),
-        'body': AppStrings.t(widget.lang, 'expired_body'),
-      });
-    } else if (_expiryMillis > 0) {
-      setState(() {});
-    }
-  }
-
-  String _formatRemaining() {
-    final diff = _expiryMillis - DateTime.now().millisecondsSinceEpoch;
-    if (diff <= 0) return '00d 00h 00m 00s';
-    final d = diff ~/ 86400000;
-    final h = (diff % 86400000) ~/ 3600000;
-    final m = (diff % 3600000) ~/ 60000;
-    final s = (diff % 60000) ~/ 1000;
-    return '${d.toString().padLeft(2, '0')}d ${h.toString().padLeft(2, '0')}h ${m.toString().padLeft(2, '0')}m ${s.toString().padLeft(2, '0')}s';
+    setState(() => _volume = prefs.getDouble('media_vol') ?? 0.90);
   }
 
   Future<void> _activatePlan(int hours, int adsRequired) async {
@@ -491,19 +534,21 @@ class _ControlPanelScreenState extends State<ControlPanelScreen> {
               onAdDismissedFullScreenContent: (ad) {
                 ad.dispose();
                 if (watched >= adsRequired) {
-                  _grantTime(hours);
+                  _grantAndGoToActiveScreen(hours);
                 } else {
                   showNextAd();
                 }
               },
               onAdFailedToShowFullScreenContent: (ad, _) {
                 ad.dispose();
-                setState(() => _loadingAd = false);
+                if (mounted) setState(() => _loadingAd = false);
               },
             );
             ad.show(onUserEarnedReward: (_, __) => watched++);
           },
-          onAdFailedToLoad: (_) => setState(() => _loadingAd = false),
+          onAdFailedToLoad: (_) {
+            if (mounted) setState(() => _loadingAd = false);
+          },
         ),
       );
     }
@@ -511,102 +556,252 @@ class _ControlPanelScreenState extends State<ControlPanelScreen> {
     showNextAd();
   }
 
-  Future<void> _grantTime(int hours) async {
+  Future<void> _grantAndGoToActiveScreen(int hours) async {
     final now = DateTime.now().millisecondsSinceEpoch;
-    final base = _expiryMillis > now ? _expiryMillis : now;
-    final newExpiry = base + (hours * 3600000);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('expiry_millis', newExpiry);
-    if (!mounted) return;
-    setState(() {
-      _expiryMillis = newExpiry;
-      _loadingAd = false;
+    final newExpiry = now + (hours * 3600000);
+    await _channel.invokeMethod('setTimerState', {
+      'expiryMillis': newExpiry,
+      'activatedAt': now,
+      'lang': widget.lang,
+      'expiredTitle': AppStrings.t(widget.lang, 'expired_title'),
+      'expiredBody': AppStrings.t(widget.lang, 'expired_body'),
     });
-  }
-
-  Future<void> _turnOff() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt('expiry_millis', 0);
-    await _channel.invokeMethod('stopAllVoice');
     if (!mounted) return;
-    setState(() => _expiryMillis = 0);
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ActiveCountdownScreen(
+          lang: widget.lang,
+          isDark: widget.isDark,
+          initialExpiry: newExpiry,
+          onLangChanged: widget.onLangChanged,
+          onToggleTheme: widget.onToggleTheme,
+        ),
+      ),
+      (_) => false,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final isActive = _expiryMillis > DateTime.now().millisecondsSinceEpoch;
     return Scaffold(
-      appBar: AppBar(title: const Text('ZenoVoice')),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(20),
-              children: [
-                Card(
-                  color: isActive ? const Color(0xFF075E54) : null,
-                  child: Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Column(
-                      children: [
-                        Icon(isActive ? Icons.record_voice_over : Icons.voice_over_off, size: 44, color: isActive ? const Color(0xFF25D366) : Colors.grey),
-                        const SizedBox(height: 8),
-                        Text(AppStrings.t(widget.lang, isActive ? 'active_title' : 'paused_title'), style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Colors.white)),
-                        const SizedBox(height: 8),
-                        Text(_formatRemaining(), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Color(0xFF25D366))),
-                      ],
+      appBar: AppBar(title: Text(AppStrings.t(widget.lang, 'select_plan'))),
+      body: SafeArea(
+        top: true,
+        bottom: true,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  Text('${AppStrings.t(widget.lang, 'volume')}: ${(_volume * 100).round()}%'),
+                  Slider(
+                    value: _volume,
+                    activeColor: const Color(0xFF25D366),
+                    onChanged: (v) async {
+                      setState(() => _volume = v);
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setDouble('media_vol', v);
+                      await _channel.invokeMethod('setMediaVolume', {'level': v});
+                    },
+                  ),
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.volume_up),
+                    label: Text(AppStrings.t(widget.lang, 'test_voice')),
+                    onPressed: () => _channel.invokeMethod('testVoice', {'text': AppStrings.t(widget.lang, 'test_phrase'), 'lang': widget.lang}),
+                  ),
+                  const SizedBox(height: 24),
+                  if (_loadingAd) Center(child: Padding(padding: const EdgeInsets.all(12), child: Text(AppStrings.t(widget.lang, 'ad_loading')))),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(54)),
+                    onPressed: _loadingAd ? null : () => _activatePlan(24, 1),
+                    child: Text(AppStrings.t(widget.lang, 'plan_24h'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(54)),
+                    onPressed: _loadingAd ? null : () => _activatePlan(72, 3),
+                    child: Text(AppStrings.t(widget.lang, 'plan_3d'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(height: 12),
+                  ElevatedButton(
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(54)),
+                    onPressed: _loadingAd ? null : () => _activatePlan(168, 5),
+                    child: Text(AppStrings.t(widget.lang, 'plan_7d'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                  ),
+                ],
+              ),
+            ),
+            const Padding(padding: EdgeInsets.only(bottom: 6), child: BottomBannerWidget()),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class ActiveCountdownScreen extends StatefulWidget {
+  final String lang;
+  final bool isDark;
+  final int initialExpiry;
+  final Function(String) onLangChanged;
+  final VoidCallback onToggleTheme;
+
+  const ActiveCountdownScreen({
+    super.key,
+    required this.lang,
+    required this.isDark,
+    required this.initialExpiry,
+    required this.onLangChanged,
+    required this.onToggleTheme,
+  });
+
+  @override
+  State<ActiveCountdownScreen> createState() => _ActiveCountdownScreenState();
+}
+
+class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
+  static const _channel = MethodChannel('com.lazaro.zenovoice/native');
+  late int _expiryMillis;
+  double _volume = 0.90;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _expiryMillis = widget.initialExpiry;
+    _loadVolume();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadVolume() async {
+    final prefs = await SharedPreferences.getInstance();
+    setState(() => _volume = prefs.getDouble('media_vol') ?? 0.90);
+  }
+
+  Future<void> _tick() async {
+    if (_expiryMillis > 0 && DateTime.now().millisecondsSinceEpoch >= _expiryMillis) {
+      await _stopAndGoHome(expired: true);
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  String _formatRemaining() {
+    final diff = _expiryMillis - DateTime.now().millisecondsSinceEpoch;
+    if (diff <= 0) return '00d 00h 00m 00s';
+    final d = diff ~/ 86400000;
+    final h = (diff % 86400000) ~/ 3600000;
+    final m = (diff % 3600000) ~/ 60000;
+    final s = (diff % 60000) ~/ 1000;
+    return '${d.toString().padLeft(2, '0')}d ${h.toString().padLeft(2, '0')}h ${m.toString().padLeft(2, '0')}m ${s.toString().padLeft(2, '0')}s';
+  }
+
+  Future<void> _stopAndGoHome({required bool expired}) async {
+    _timer?.cancel();
+    await _channel.invokeMethod('setTimerState', {
+      'expiryMillis': 0,
+      'activatedAt': 0,
+      'lang': widget.lang,
+      'expiredTitle': AppStrings.t(widget.lang, 'expired_title'),
+      'expiredBody': AppStrings.t(widget.lang, 'expired_body'),
+    });
+    await _channel.invokeMethod('stopAllVoice');
+    if (expired) {
+      await _channel.invokeMethod('showSilentExpiredNotification', {
+        'title': AppStrings.t(widget.lang, 'expired_title'),
+        'body': AppStrings.t(widget.lang, 'expired_body'),
+      });
+    }
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(
+        builder: (_) => WelcomeScreen(
+          lang: widget.lang,
+          isDark: widget.isDark,
+          onLangChanged: widget.onLangChanged,
+          onToggleTheme: widget.onToggleTheme,
+        ),
+      ),
+      (_) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('AlertVoice')),
+      body: SafeArea(
+        top: true,
+        bottom: true,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(20),
+                children: [
+                  Card(
+                    color: const Color(0xFF075E54),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        children: [
+                          const Icon(Icons.record_voice_over, size: 48, color: Color(0xFF25D366)),
+                          const SizedBox(height: 10),
+                          Text(AppStrings.t(widget.lang, 'active_title'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
+                          const SizedBox(height: 6),
+                          Text(AppStrings.t(widget.lang, 'remaining'), style: const TextStyle(color: Colors.white70)),
+                          const SizedBox(height: 8),
+                          Text(_formatRemaining(), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Color(0xFF25D366))),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                Text('${AppStrings.t(widget.lang, 'volume')}: ${(_volume * 100).round()}%'),
-                Slider(
-                  value: _volume,
-                  activeColor: const Color(0xFF25D366),
-                  onChanged: (v) async {
-                    setState(() => _volume = v);
-                    final prefs = await SharedPreferences.getInstance();
-                    await prefs.setDouble('media_vol', v);
-                    await _channel.invokeMethod('setMediaVolume', {'level': v});
-                  },
-                ),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.volume_up),
-                  label: Text(AppStrings.t(widget.lang, 'test_voice')),
-                  onPressed: () => _channel.invokeMethod('testVoice', {'text': AppStrings.t(widget.lang, 'test_phrase'), 'lang': widget.lang}),
-                ),
-                const SizedBox(height: 20),
-                if (_loadingAd) Center(child: Padding(padding: const EdgeInsets.all(12), child: Text(AppStrings.t(widget.lang, 'ad_loading')))),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(50)),
-                  onPressed: _loadingAd ? null : () => _activatePlan(24, 1),
-                  child: Text(AppStrings.t(widget.lang, 'plan_24h'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                ),
-                const SizedBox(height: 10),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(50)),
-                  onPressed: _loadingAd ? null : () => _activatePlan(72, 3),
-                  child: Text(AppStrings.t(widget.lang, 'plan_3d'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                ),
-                const SizedBox(height: 10),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(50)),
-                  onPressed: _loadingAd ? null : () => _activatePlan(168, 5),
-                  child: Text(AppStrings.t(widget.lang, 'plan_7d'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                ),
-                const SizedBox(height: 20),
-                if (isActive)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(50)),
-                    icon: const Icon(Icons.power_settings_new),
-                    label: Text(AppStrings.t(widget.lang, 'turn_off'), style: const TextStyle(fontWeight: FontWeight.bold)),
-                    onPressed: _turnOff,
+                  const SizedBox(height: 20),
+                  Text('${AppStrings.t(widget.lang, 'volume')}: ${(_volume * 100).round()}%'),
+                  Slider(
+                    value: _volume,
+                    activeColor: const Color(0xFF25D366),
+                    onChanged: (v) async {
+                      setState(() => _volume = v);
+                      final prefs = await SharedPreferences.getInstance();
+                      await prefs.setDouble('media_vol', v);
+                      await _channel.invokeMethod('setMediaVolume', {'level': v});
+                    },
                   ),
-              ],
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.volume_up),
+                    label: Text(AppStrings.t(widget.lang, 'test_voice')),
+                    onPressed: () => _channel.invokeMethod('testVoice', {'text': AppStrings.t(widget.lang, 'test_phrase'), 'lang': widget.lang}),
+                  ),
+                  const SizedBox(height: 28),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
+                    icon: const Icon(Icons.power_settings_new),
+                    label: Text(AppStrings.t(widget.lang, 'turn_off'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    onPressed: () => _stopAndGoHome(expired: false),
+                  ),
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    icon: const Icon(Icons.refresh),
+                    label: Text(AppStrings.t(widget.lang, 'restart'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                    onPressed: () => _stopAndGoHome(expired: false),
+                  ),
+                ],
+              ),
             ),
-          ),
-          const BottomBannerWidget(),
-        ],
+            const Padding(padding: EdgeInsets.only(bottom: 6), child: BottomBannerWidget()),
+          ],
+        ),
       ),
     );
   }
