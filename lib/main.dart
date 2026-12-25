@@ -118,6 +118,9 @@ class AppStrings {
       'expired_title': 'AlertVoice Paused • Time Expired',
       'expired_body': 'Your voice reader timer has ended. Tap to reactivate for 1, 3, or 7 days.',
       'ad_loading': 'Loading rewarded ad, please wait...',
+      'ad_step_msg': 'Ad {done} of {total} completed! Tap below to watch the next ad.',
+      'ad_next_btn': 'Watch Next Ad ({next}/{total})',
+      'cancel': 'Cancel',
     },
     'pt': {
       'subtitle': 'Leitor de Voz para Mensagens Privadas e Ligações',
@@ -147,6 +150,9 @@ class AppStrings {
       'expired_title': 'AlertVoice Pausado • Tempo Expirado',
       'expired_body': 'Seu tempo de leitura por voz terminou. Toque para reativar por 1, 3 ou 7 dias.',
       'ad_loading': 'Carregando anúncio premiado, aguarde...',
+      'ad_step_msg': 'Anúncio {done} de {total} concluído! Toque abaixo para assistir à próxima propaganda.',
+      'ad_next_btn': 'Assistir Próxima Propaganda ({next}/{total})',
+      'cancel': 'Cancelar',
     },
     'es': {
       'subtitle': 'Lector de Voz para Mensajes Privados y Llamadas',
@@ -176,12 +182,14 @@ class AppStrings {
       'expired_title': 'AlertVoice Pausado • Tiempo Expirado',
       'expired_body': 'Tu tiempo de lectura por voz terminó. Toca para reactivar por 1, 3 o 7 días.',
       'ad_loading': 'Cargando anuncio premiado, espera...',
+      'ad_step_msg': '¡Anuncio {done} de {total} completado! Toca abajo para ver el siguiente anuncio.',
+      'ad_next_btn': 'Ver Siguiente Anuncio ({next}/{total})',
+      'cancel': 'Cancelar',
     },
   };
 
   static String t(String lang, String key) => data[lang]?[key] ?? data['en']![key]!;
 }
-
 class BottomBannerWidget extends StatefulWidget {
   const BottomBannerWidget({super.key});
   @override
@@ -222,6 +230,7 @@ class _BottomBannerWidgetState extends State<BottomBannerWidget> {
     );
   }
 }
+
 class WelcomeScreen extends StatelessWidget {
   final String lang;
   final bool isDark;
@@ -349,10 +358,7 @@ class WelcomeScreen extends StatelessWidget {
                 ),
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.only(bottom: 6),
-              child: BottomBannerWidget(),
-            ),
+            const Padding(padding: EdgeInsets.only(bottom: 6), child: BottomBannerWidget()),
           ],
         ),
       ),
@@ -507,6 +513,7 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
   static const _channel = MethodChannel('com.lazaro.zenovoice/native');
   double _volume = 0.90;
   bool _loadingAd = false;
+  bool _cancelled = false;
 
   @override
   void initState() {
@@ -519,41 +526,88 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     setState(() => _volume = prefs.getDouble('media_vol') ?? 0.90);
   }
 
-  Future<void> _activatePlan(int hours, int adsRequired) async {
+  Future<void> _startAdSequence(int hours, int totalAds) async {
     if (_loadingAd) return;
+    _cancelled = false;
+    await _watchSingleAd(hours, 1, totalAds);
+  }
+
+  Future<void> _watchSingleAd(int hours, int currentStep, int totalAds) async {
+    if (_cancelled || !mounted) return;
     setState(() => _loadingAd = true);
-    int watched = 0;
+    bool earned = false;
 
-    void showNextAd() {
-      RewardedAd.load(
-        adUnitId: 'ca-app-pub-3940256099942544/5224354917',
-        request: const AdRequest(),
-        rewardedAdLoadCallback: RewardedAdLoadCallback(
-          onAdLoaded: (ad) {
-            ad.fullScreenContentCallback = FullScreenContentCallback(
-              onAdDismissedFullScreenContent: (ad) {
-                ad.dispose();
-                if (watched >= adsRequired) {
-                  _grantAndGoToActiveScreen(hours);
-                } else {
-                  showNextAd();
-                }
-              },
-              onAdFailedToShowFullScreenContent: (ad, _) {
-                ad.dispose();
-                if (mounted) setState(() => _loadingAd = false);
-              },
-            );
-            ad.show(onUserEarnedReward: (_, __) => watched++);
-          },
-          onAdFailedToLoad: (_) {
-            if (mounted) setState(() => _loadingAd = false);
-          },
-        ),
-      );
-    }
+    RewardedAd.load(
+      adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+      request: const AdRequest(),
+      rewardedAdLoadCallback: RewardedAdLoadCallback(
+        onAdLoaded: (ad) {
+          if (_cancelled) {
+            ad.dispose();
+            return;
+          }
+          ad.fullScreenContentCallback = FullScreenContentCallback(
+            onAdDismissedFullScreenContent: (ad) async {
+              ad.dispose();
+              if (!mounted) return;
+              setState(() => _loadingAd = false);
+              if (!earned || _cancelled) return;
 
-    showNextAd();
+              if (currentStep >= totalAds) {
+                await _grantAndGoToActiveScreen(hours);
+              } else {
+                _showNextAdPrompt(hours, currentStep, totalAds);
+              }
+            },
+            onAdFailedToShowFullScreenContent: (ad, _) {
+              ad.dispose();
+              if (mounted) setState(() => _loadingAd = false);
+            },
+          );
+          ad.show(onUserEarnedReward: (_, __) => earned = true);
+        },
+        onAdFailedToLoad: (_) {
+          if (mounted) setState(() => _loadingAd = false);
+        },
+      ),
+    );
+  }
+
+  void _showNextAdPrompt(int hours, int completedCount, int totalAds) {
+    final nextStep = completedCount + 1;
+    final bodyMsg = AppStrings.t(widget.lang, 'ad_step_msg')
+        .replaceAll('{done}', '$completedCount')
+        .replaceAll('{total}', '$totalAds');
+    final nextBtnLabel = AppStrings.t(widget.lang, 'ad_next_btn')
+        .replaceAll('{next}', '$nextStep')
+        .replaceAll('{total}', '$totalAds');
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        content: Text(bodyMsg, style: const TextStyle(fontSize: 16)),
+        actions: [
+          TextButton(
+            onPressed: () {
+              _cancelled = true;
+              Navigator.pop(ctx);
+            },
+            child: Text(AppStrings.t(widget.lang, 'cancel'), style: const TextStyle(color: Colors.grey)),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _watchSingleAd(hours, nextStep, totalAds);
+            },
+            child: Text(
+              nextBtnLabel,
+              style: const TextStyle(color: Color(0xFF00A884), fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _grantAndGoToActiveScreen(int hours) async {
@@ -615,19 +669,19 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
                   if (_loadingAd) Center(child: Padding(padding: const EdgeInsets.all(12), child: Text(AppStrings.t(widget.lang, 'ad_loading')))),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(54)),
-                    onPressed: _loadingAd ? null : () => _activatePlan(24, 1),
+                    onPressed: _loadingAd ? null : () => _startAdSequence(24, 1),
                     child: Text(AppStrings.t(widget.lang, 'plan_24h'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(54)),
-                    onPressed: _loadingAd ? null : () => _activatePlan(72, 3),
+                    onPressed: _loadingAd ? null : () => _startAdSequence(72, 3),
                     child: Text(AppStrings.t(widget.lang, 'plan_3d'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   ),
                   const SizedBox(height: 12),
                   ElevatedButton(
                     style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF25D366), foregroundColor: Colors.black, minimumSize: const Size.fromHeight(54)),
-                    onPressed: _loadingAd ? null : () => _activatePlan(168, 5),
+                    onPressed: _loadingAd ? null : () => _startAdSequence(168, 5),
                     child: Text(AppStrings.t(widget.lang, 'plan_7d'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                   ),
                 ],
