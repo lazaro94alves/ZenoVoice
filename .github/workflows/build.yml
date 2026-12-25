@@ -18,13 +18,17 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.24.0'
+          flutter-version: '3.29.0'
           channel: 'stable'
 
       - name: Generate Android scaffold and fix manifest
         run: |
           flutter create --platforms=android --org com.lazaro --project-name zenovoice .
-          sed -i 's|xmlns:android="http://android.com"|xmlns:android="http://android.com"|g' android/app/src/main/AndroidManifest.xml
+          python3 -c '
+          p = "android/app/src/main/AndroidManifest.xml"
+          t = open(p).read().replace("xmlns:android=\"http://android.com\"", "xmlns:android=\"http://android.com\"")
+          open(p, "w").write(t)
+          '
 
       - name: Generate App Icon from Logo
         run: |
