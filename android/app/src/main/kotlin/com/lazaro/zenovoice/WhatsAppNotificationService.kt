@@ -18,7 +18,6 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.speech.tts.Voice
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -34,10 +33,10 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var isTtsReady = false
     private val speechQueue = ConcurrentLinkedQueue<String>()
     private var isSpeaking = false
-    private var lastSender = ""
-    private var lastMessageTime = 0L
     private var lastCallLockKey = ""
     private var lastCallLockTime = 0L
+    private var lastMsgLockKey = ""
+    private var lastMsgLockTime = 0L
     private val recentlyCanceledKeys = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var floatingView: View? = null
@@ -101,14 +100,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
-            "ACTION_TEST_VOICE" -> {
-                val text = intent.getStringExtra("text") ?: "AlertVoice"
-                speechQueue.add(text)
-                if (!isSpeaking) processNextInQueue()
-            }
-            "ACTION_STOP_ALL" -> stopAndClearAll()
-        }
+        if (intent?.action == "ACTION_STOP_ALL") stopAndClearAll()
         return START_STICKY
     }
 
@@ -133,8 +125,8 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (sbn.postTime < activatedAt) return
 
         val extras = sbn.notification?.extras ?: return
-        var title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
-        var text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
 
         if (title.isEmpty() || text.isEmpty()) return
         val lowerTitle = title.lowercase()
@@ -156,21 +148,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val isGroup = title.contains(":") || extras.getBoolean("android.isGroupConversation", false)
         if (isGroup) return
 
-        val messages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
-        if (!messages.isNullOrEmpty()) {
-            val lastBundle = messages.last() as? Bundle
-            val msgTime = lastBundle?.getLong("time", sbn.postTime) ?: sbn.postTime
-            if (msgTime < activatedAt) return
-            val senderName = lastBundle?.getCharSequence("sender")?.toString()?.trim()
-            if (senderName != null && (senderName.isEmpty() ||
-                senderName.equals("você", true) || senderName.equals("you", true) || senderName.equals("tú", true))) {
-                return
-            }
-            val msgText = lastBundle?.getCharSequence("text")?.toString()?.trim()
-            if (!msgText.isNullOrEmpty()) text = msgText
-        }
-
-        val combined = "${title.lowercase()} ${text.lowercase()}"
+        val combined = "$lowerTitle $lowerText"
         val isVideoCall = combined.contains("vídeo") || combined.contains("video")
         val isVoiceCall = !isVideoCall && (combined.contains("chamada de voz") ||
             combined.contains("voice call") || combined.contains("llamada") ||
@@ -191,6 +169,11 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             if (lockKey == lastCallLockKey && (now - lastCallLockTime) < 15000L) return
             lastCallLockKey = lockKey
             lastCallLockTime = now
+        } else {
+            val msgKey = "$realSender|$text|${sbn.postTime}"
+            if (msgKey == lastMsgLockKey && (now - lastMsgLockTime) < 2500L) return
+            lastMsgLockKey = msgKey
+            lastMsgLockTime = now
         }
 
         val lang = prefs.getString("app_lang", "en") ?: "en"
@@ -202,10 +185,10 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (spokenText.isEmpty()) return
 
         val notifKey = sbn.key
-        val delay = if (isVoiceCall || isVideoCall) 2200L else 1200L
+        val delay = if (isVoiceCall || isVideoCall) 2200L else 1000L
         mainHandler.postDelayed({
             val canceledAt = recentlyCanceledKeys[notifKey]
-            if (canceledAt != null && (System.currentTimeMillis() - canceledAt) < 1500L) return@postDelayed
+            if (canceledAt != null && (System.currentTimeMillis() - canceledAt) < 1200L) return@postDelayed
             waitForRingtoneAndSpeak(spokenText)
         }, delay)
     }
@@ -220,7 +203,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             .replace(Regex("\\s+"), " ")
             .trim()
     }
-
     private fun buildSpokenPhrase(
         lang: String, cleanName: String,
         isUnknown: Boolean, isVoiceCall: Boolean, isVideoCall: Boolean
