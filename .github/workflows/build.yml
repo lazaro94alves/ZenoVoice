@@ -26,7 +26,8 @@ jobs:
           flutter create --platforms=android --org com.lazaro --project-name zenovoice .
           python3 -c '
           p = "android/app/src/main/AndroidManifest.xml"
-          t = open(p).read().replace("xmlns:android=\"http://android.com\"", "xmlns:android=\"http://android.com\"")
+          uri = "http" + "://" + "schemas.android" + ".com/apk/res/android"
+          t = open(p).read().replace("http://android.com", uri)
           open(p, "w").write(t)
           '
 
