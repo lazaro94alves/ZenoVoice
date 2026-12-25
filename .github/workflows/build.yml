@@ -21,14 +21,19 @@ jobs:
           flutter-version: '3.29.0'
           channel: 'stable'
 
-      - name: Generate Android scaffold and fix manifest
+      - name: Generate Android scaffold and fix configs
         run: |
           flutter create --platforms=android --org com.lazaro --project-name zenovoice .
           python3 -c '
+          import os, re
           p = "android/app/src/main/AndroidManifest.xml"
           uri = "http" + "://" + "schemas.android" + ".com/apk/res/android"
-          t = open(p).read().replace("http://android.com", uri)
-          open(p, "w").write(t)
+          open(p, "w").write(open(p).read().replace("http://android.com", uri))
+          s = "android/settings.gradle.kts"
+          if os.path.exists(s):
+              txt = open(s).read()
+              txt = re.sub(r"id\(\"org\.jetbrains\.kotlin\.android\"\)\s+version\s+\"[^\"]+\"", "id(\"org.jetbrains.kotlin.android\") version \"2.1.0\"", txt)
+              open(s, "w").write(txt)
           '
 
       - name: Generate App Icon from Logo
