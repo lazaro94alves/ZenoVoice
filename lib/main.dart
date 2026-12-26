@@ -33,6 +33,10 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     final expiry = await _channel.invokeMethod<int>('getTimerState') ?? 0;
+    if (!prefs.containsKey('vol_initialized')) {
+      await prefs.setBool('vol_initialized', true);
+      await _channel.invokeMethod('setMediaVolume', {'level': 1.0});
+    }
     setState(() {
       _lang = prefs.getString('app_lang') ?? 'en';
       _isDark = prefs.getBool('is_dark') ?? true;
@@ -97,16 +101,17 @@ class AppStrings {
       'privacy': 'Privacy Policy',
       'privacy_body': 'AlertVoice processes incoming private chat and missed call alerts locally in temporary memory solely to announce sender names aloud. Message content, contacts, and audio are never read, stored, or sent to external servers. Independent utility app not affiliated with WhatsApp or Meta.',
       'perm_title': 'Required Permissions',
-      'perm_desc': 'Grant these 4 permissions once so AlertVoice stays active in the background and announces private alerts.',
+      'perm_desc': 'Grant these 3 permissions once so AlertVoice stays active in the background and announces private alerts.',
       'perm_notif': '1. Notification Access (AlertVoice)',
-      'perm_overlay': '2. Floating Stop Bar Overlay',
-      'perm_alert': '3. Silent Status Notification',
-      'perm_battery': '4. Unrestricted Battery Usage',
+      'perm_alert': '2. Silent Status Notification',
+      'perm_battery': '3. Unrestricted Battery Usage',
+      'notif_guide': '(IF NEEDED) On the next screen tap only: (AlertVoice) and then enable: (Allow notification access)',
       'battery_guide': 'Tap (OK) / (Allow) or select (No restrictions)',
       'granted': 'Granted ✓',
       'grant': 'Enable',
       'next': 'Continue to Activation',
       'select_plan': 'Select Free Activation Time',
+      'vol_tip': 'To hear notifications clearly, always keep your phone volume at maximum',
       'volume': 'Media Voice Volume',
       'test_voice': 'Test Female Voice',
       'test_phrase': 'A new message from AlertVoice',
@@ -114,7 +119,10 @@ class AppStrings {
       'plan_3d': '3 Days (3 Ads)',
       'plan_7d': '7 Days (5 Ads)',
       'active_title': 'AlertVoice Active',
+      'paused_title': 'Reading Temporarily Paused',
       'remaining': 'Remaining Time',
+      'pause_temp': 'Disable Temporarily',
+      'resume_temp': 'Re-enable Notification Reading',
       'turn_off': 'Turn Off',
       'restart': 'Restart',
       'expired_title': 'AlertVoice Paused • Time Expired',
@@ -131,16 +139,17 @@ class AppStrings {
       'privacy': 'Política de Privacidade',
       'privacy_body': 'O AlertVoice processa alertas de mensagens privadas e ligações perdidas apenas na memória temporária do aparelho para anunciar quem entrou em contato. O conteúdo das mensagens e seus contatos nunca são lidos, salvos ou enviados para servidores. Aplicativo independente sem vínculo com WhatsApp ou Meta.',
       'perm_title': 'Permissões Necessárias',
-      'perm_desc': 'Libere estas 4 permissões apenas na primeira vez para manter o AlertVoice ativo e anunciar alertas privados.',
+      'perm_desc': 'Libere estas 3 permissões apenas na primeira vez para manter o AlertVoice ativo e anunciar alertas privados.',
       'perm_notif': '1. Acesso às Notificações (AlertVoice)',
-      'perm_overlay': '2. Barra Flutuante à Direita',
-      'perm_alert': '3. Notificação Silenciosa de Status',
-      'perm_battery': '4. Uso Irrestrito de Bateria',
+      'perm_alert': '2. Notificação Silenciosa de Status',
+      'perm_battery': '3. Uso Irrestrito de Bateria',
+      'notif_guide': '(SE NECESSÁRIO) Na próxima tela clique apenas em: (AlertVoice) e depois ative: (Permitir acesso às notificações)',
       'battery_guide': 'Aperte em (OK) ou em (Nenhuma restrição)',
       'granted': 'Ativado ✓',
       'grant': 'Ativar',
       'next': 'Ir para Ativação',
       'select_plan': 'Escolha o Tempo Grátis',
+      'vol_tip': 'Para ouvir as notificações claramente deixe o celular sempre no máximo',
       'volume': 'Volume da Voz (Mídia)',
       'test_voice': 'Testar Voz Feminina',
       'test_phrase': 'Uma nova mensagem de AlertVoice',
@@ -148,7 +157,10 @@ class AppStrings {
       'plan_3d': '3 Dias (3 Anúncios)',
       'plan_7d': '7 Dias (5 Anúncios)',
       'active_title': 'AlertVoice Ativo',
+      'paused_title': 'Leitura Temporariamente Pausada',
       'remaining': 'Tempo Restante',
+      'pause_temp': 'Desativar Temporariamente',
+      'resume_temp': 'Reativar Leitura de Notificação',
       'turn_off': 'Desligar',
       'restart': 'Reiniciar',
       'expired_title': 'AlertVoice Pausado • Tempo Expirado',
@@ -165,16 +177,17 @@ class AppStrings {
       'privacy': 'Política de Privacidad',
       'privacy_body': 'AlertVoice procesa alertas de chats privados y llamadas perdidas localmente en memoria temporal solo para anunciar quién te contactó. El contenido de los mensajes y tus contactos nunca se leen, guardan ni envían a servidores. Aplicación independiente sin afiliación con WhatsApp o Meta.',
       'perm_title': 'Permisos Necesarios',
-      'perm_desc': 'Concede estos 4 permisos una sola vez para mantener AlertVoice activo y anunciar alertas privadas.',
+      'perm_desc': 'Concede estos 3 permisos una sola vez para mantener AlertVoice activo y anunciar alertas privadas.',
       'perm_notif': '1. Acceso a Notificaciones (AlertVoice)',
-      'perm_overlay': '2. Barra Flotante a la Derecha',
-      'perm_alert': '3. Notificación Silenciosa de Estado',
-      'perm_battery': '4. Uso Irrestricto de Batería',
+      'perm_alert': '2. Notificación Silenciosa de Estado',
+      'perm_battery': '3. Uso Irrestricto de Batería',
+      'notif_guide': '(SI ES NECESARIO) En la siguiente pantalla toca solo en: (AlertVoice) y luego activa: (Permitir acceso a las notificaciones)',
       'battery_guide': 'Toca en (OK) / (Permitir) o en (Sin restricciones)',
       'granted': 'Activado ✓',
       'grant': 'Activar',
       'next': 'Ir a Activación',
       'select_plan': 'Elige tu Tiempo Gratis',
+      'vol_tip': 'Para escuchar las notificaciones claramente, mantén el volumen del teléfono siempre al máximo',
       'volume': 'Volumen de Voz (Multimedia)',
       'test_voice': 'Probar Voz Femenina',
       'test_phrase': 'Un nuevo mensaje de AlertVoice',
@@ -182,7 +195,10 @@ class AppStrings {
       'plan_3d': '3 Días (3 Anuncios)',
       'plan_7d': '7 Días (5 Anuncios)',
       'active_title': 'AlertVoice Activo',
+      'paused_title': 'Lectura Pausada Temporalmente',
       'remaining': 'Tiempo Restante',
+      'pause_temp': 'Desactivar Temporalmente',
+      'resume_temp': 'Reactivar Lectura de Notificación',
       'turn_off': 'Apagar',
       'restart': 'Reiniciar',
       'expired_title': 'AlertVoice Pausado • Tiempo Expirado',
@@ -237,11 +253,11 @@ class _BottomBannerWidgetState extends State<BottomBannerWidget> {
   }
 }
 
-class WelcomeScreen extends StatelessWidget {
+class WelcomeScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
-  final Function(String) onLangChanged;
-  final VoidCallback onToggleTheme;
+  final Future<void> Function(String) onLangChanged;
+  final Future<void> Function() onToggleTheme;
 
   const WelcomeScreen({
     super.key,
@@ -251,23 +267,47 @@ class WelcomeScreen extends StatelessWidget {
     required this.onToggleTheme,
   });
 
-  Future<void> _goNext(BuildContext context) async {
+  @override
+  State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen> {
+  late String _curLang;
+  late bool _curDark;
+
+  @override
+  void initState() {
+    super.initState();
+    _curLang = widget.lang;
+    _curDark = widget.isDark;
+  }
+
+  Future<void> _selectLang(String code) async {
+    setState(() => _curLang = code);
+    await widget.onLangChanged(code);
+  }
+
+  Future<void> _flipTheme() async {
+    setState(() => _curDark = !_curDark);
+    await widget.onToggleTheme();
+  }
+
+  Future<void> _goNext() async {
     const channel = MethodChannel('com.lazaro.zenovoice/native');
     final notifOk = await channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
-    final overlayOk = await channel.invokeMethod<bool>('canDrawOverlays') ?? false;
     final alertOk = await Permission.notification.isGranted;
     final batteryOk = await channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
 
-    if (!context.mounted) return;
-    if (notifOk && overlayOk && alertOk && batteryOk) {
+    if (!mounted) return;
+    if (notifOk && alertOk && batteryOk) {
       Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => PlanActivationScreen(
-            lang: lang,
-            isDark: isDark,
-            onLangChanged: onLangChanged,
-            onToggleTheme: onToggleTheme,
+            lang: _curLang,
+            isDark: _curDark,
+            onLangChanged: widget.onLangChanged,
+            onToggleTheme: widget.onToggleTheme,
           ),
         ),
       );
@@ -276,22 +316,22 @@ class WelcomeScreen extends StatelessWidget {
         context,
         MaterialPageRoute(
           builder: (_) => PermissionsScreen(
-            lang: lang,
-            isDark: isDark,
-            onLangChanged: onLangChanged,
-            onToggleTheme: onToggleTheme,
+            lang: _curLang,
+            isDark: _curDark,
+            onLangChanged: widget.onLangChanged,
+            onToggleTheme: widget.onToggleTheme,
           ),
         ),
       );
     }
   }
 
-  void _showPrivacy(BuildContext context) {
+  void _showPrivacy() {
     showDialog(
       context: context,
       builder: (_) => AlertDialog(
-        title: Text(AppStrings.t(lang, 'privacy')),
-        content: Text(AppStrings.t(lang, 'privacy_body')),
+        title: Text(AppStrings.t(_curLang, 'privacy')),
+        content: Text(AppStrings.t(_curLang, 'privacy_body')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context), child: const Text('OK')),
         ],
@@ -312,8 +352,8 @@ class WelcomeScreen extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.only(top: 8, right: 12),
                 child: IconButton(
-                  icon: Icon(isDark ? Icons.wb_sunny_rounded : Icons.nightlight_round),
-                  onPressed: onToggleTheme,
+                  icon: Icon(_curDark ? Icons.wb_sunny_rounded : Icons.nightlight_round),
+                  onPressed: _flipTheme,
                 ),
               ),
             ),
@@ -330,16 +370,16 @@ class WelcomeScreen extends StatelessWidget {
                       const SizedBox(height: 14),
                       const Text('AlertVoice', style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold)),
                       const SizedBox(height: 6),
-                      Text(AppStrings.t(lang, 'subtitle'), textAlign: TextAlign.center),
+                      Text(AppStrings.t(_curLang, 'subtitle'), textAlign: TextAlign.center),
                       const SizedBox(height: 24),
-                      Text(AppStrings.t(lang, 'choose_lang'), style: const TextStyle(fontWeight: FontWeight.w600)),
+                      Text(AppStrings.t(_curLang, 'choose_lang'), style: const TextStyle(fontWeight: FontWeight.w600)),
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 10,
                         children: [
-                          ChoiceChip(label: const Text('English'), selected: lang == 'en', onSelected: (_) => onLangChanged('en')),
-                          ChoiceChip(label: const Text('Português'), selected: lang == 'pt', onSelected: (_) => onLangChanged('pt')),
-                          ChoiceChip(label: const Text('Español'), selected: lang == 'es', onSelected: (_) => onLangChanged('es')),
+                          ChoiceChip(label: const Text('English'), selected: _curLang == 'en', onSelected: (_) => _selectLang('en')),
+                          ChoiceChip(label: const Text('Português'), selected: _curLang == 'pt', onSelected: (_) => _selectLang('pt')),
+                          ChoiceChip(label: const Text('Español'), selected: _curLang == 'es', onSelected: (_) => _selectLang('es')),
                         ],
                       ),
                       const SizedBox(height: 28),
@@ -351,14 +391,14 @@ class WelcomeScreen extends StatelessWidget {
                             backgroundColor: const Color(0xFF25D366),
                             foregroundColor: Colors.black,
                           ),
-                          onPressed: () => _goNext(context),
-                          child: Text(AppStrings.t(lang, 'continue'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                          onPressed: _goNext,
+                          child: Text(AppStrings.t(_curLang, 'continue'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                         ),
                       ),
                       const SizedBox(height: 10),
                       TextButton(
-                        onPressed: () => _showPrivacy(context),
-                        child: Text(AppStrings.t(lang, 'privacy')),
+                        onPressed: _showPrivacy,
+                        child: Text(AppStrings.t(_curLang, 'privacy')),
                       ),
                     ],
                   ),
@@ -372,12 +412,11 @@ class WelcomeScreen extends StatelessWidget {
     );
   }
 }
-
 class PermissionsScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
-  final Function(String) onLangChanged;
-  final VoidCallback onToggleTheme;
+  final Future<void> Function(String) onLangChanged;
+  final Future<void> Function() onToggleTheme;
 
   const PermissionsScreen({
     super.key,
@@ -394,7 +433,6 @@ class PermissionsScreen extends StatefulWidget {
 class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindingObserver {
   static const _channel = MethodChannel('com.lazaro.zenovoice/native');
   bool _notifOk = false;
-  bool _overlayOk = false;
   bool _alertOk = false;
   bool _batteryOk = false;
 
@@ -418,24 +456,22 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
 
   Future<void> _checkAll() async {
     final n = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
-    final o = await _channel.invokeMethod<bool>('canDrawOverlays') ?? false;
     final a = await Permission.notification.isGranted;
     final b = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
     if (!mounted) return;
     setState(() {
       _notifOk = n;
-      _overlayOk = o;
       _alertOk = a;
       _batteryOk = b;
     });
   }
 
-  void _promptBatteryGuide() {
+  void _promptGuideAndOpen(String messageKey, String methodToInvoke) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         content: Text(
-          AppStrings.t(widget.lang, 'battery_guide'),
+          AppStrings.t(widget.lang, messageKey),
           style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         actions: [
@@ -446,7 +482,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
             ),
             onPressed: () {
               Navigator.pop(ctx);
-              _channel.invokeMethod('requestBatteryUnrestricted');
+              _channel.invokeMethod(methodToInvoke);
             },
             child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
           ),
@@ -474,7 +510,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
 
   @override
   Widget build(BuildContext context) {
-    final allReady = _notifOk && _overlayOk && _alertOk && _batteryOk;
+    final allReady = _notifOk && _alertOk && _batteryOk;
     return Scaffold(
       appBar: AppBar(title: Text(AppStrings.t(widget.lang, 'perm_title'))),
       body: SafeArea(
@@ -488,13 +524,20 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                 children: [
                   Text(AppStrings.t(widget.lang, 'perm_desc')),
                   const SizedBox(height: 18),
-                  _permTile(AppStrings.t(widget.lang, 'perm_notif'), _notifOk, () => _channel.invokeMethod('openNotificationListenerSettings')),
-                  _permTile(AppStrings.t(widget.lang, 'perm_overlay'), _overlayOk, () => _channel.invokeMethod('openOverlaySettings')),
+                  _permTile(
+                    AppStrings.t(widget.lang, 'perm_notif'),
+                    _notifOk,
+                    () => _promptGuideAndOpen('notif_guide', 'openNotificationListenerSettings'),
+                  ),
                   _permTile(AppStrings.t(widget.lang, 'perm_alert'), _alertOk, () async {
                     await Permission.notification.request();
                     _checkAll();
                   }),
-                  _permTile(AppStrings.t(widget.lang, 'perm_battery'), _batteryOk, _promptBatteryGuide),
+                  _permTile(
+                    AppStrings.t(widget.lang, 'perm_battery'),
+                    _batteryOk,
+                    () => _promptGuideAndOpen('battery_guide', 'requestBatteryUnrestricted'),
+                  ),
                   const SizedBox(height: 22),
                   SizedBox(
                     height: 52,
@@ -526,11 +569,12 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     );
   }
 }
+
 class PlanActivationScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
-  final Function(String) onLangChanged;
-  final VoidCallback onToggleTheme;
+  final Future<void> Function(String) onLangChanged;
+  final Future<void> Function() onToggleTheme;
 
   const PlanActivationScreen({
     super.key,
@@ -546,19 +590,25 @@ class PlanActivationScreen extends StatefulWidget {
 
 class _PlanActivationScreenState extends State<PlanActivationScreen> {
   static const _channel = MethodChannel('com.lazaro.zenovoice/native');
-  double _volume = 0.90;
+  double _volume = 1.0;
   bool _loadingAd = false;
   bool _cancelled = false;
 
   @override
   void initState() {
     super.initState();
-    _loadVolume();
+    _syncSystemVolume();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onSystemVolumeChanged' && mounted) {
+        final v = (call.arguments as num?)?.toDouble() ?? 1.0;
+        setState(() => _volume = v.clamp(0.0, 1.0));
+      }
+    });
   }
 
-  Future<void> _loadVolume() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() => _volume = prefs.getDouble('media_vol') ?? 0.90);
+  Future<void> _syncSystemVolume() async {
+    final cur = await _channel.invokeMethod<double>('getMediaVolume') ?? 1.0;
+    if (mounted) setState(() => _volume = cur.clamp(0.0, 1.0));
   }
 
   Future<void> _startAdSequence(int hours, int totalAds) async {
@@ -692,14 +742,17 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(20),
                 children: [
+                  Text(
+                    AppStrings.t(widget.lang, 'vol_tip'),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF25D366)),
+                  ),
+                  const SizedBox(height: 6),
                   Text('${AppStrings.t(widget.lang, 'volume')}: ${(_volume * 100).round()}%'),
                   Slider(
                     value: _volume,
                     activeColor: const Color(0xFF25D366),
                     onChanged: (v) async {
                       setState(() => _volume = v);
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setDouble('media_vol', v);
                       await _channel.invokeMethod('setMediaVolume', {'level': v});
                     },
                   ),
@@ -742,8 +795,8 @@ class ActiveCountdownScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
   final int initialExpiry;
-  final Function(String) onLangChanged;
-  final VoidCallback onToggleTheme;
+  final Future<void> Function(String) onLangChanged;
+  final Future<void> Function() onToggleTheme;
 
   const ActiveCountdownScreen({
     super.key,
@@ -761,14 +814,21 @@ class ActiveCountdownScreen extends StatefulWidget {
 class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
   static const _channel = MethodChannel('com.lazaro.zenovoice/native');
   late int _expiryMillis;
-  double _volume = 0.90;
+  double _volume = 1.0;
+  bool _isPaused = false;
   Timer? _timer;
 
   @override
   void initState() {
     super.initState();
     _expiryMillis = widget.initialExpiry;
-    _loadVolume();
+    _initScreenState();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onSystemVolumeChanged' && mounted) {
+        final v = (call.arguments as num?)?.toDouble() ?? 1.0;
+        setState(() => _volume = v.clamp(0.0, 1.0));
+      }
+    });
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
   }
 
@@ -778,9 +838,21 @@ class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
     super.dispose();
   }
 
-  Future<void> _loadVolume() async {
-    final prefs = await SharedPreferences.getInstance();
-    setState(() => _volume = prefs.getDouble('media_vol') ?? 0.90);
+  Future<void> _initScreenState() async {
+    final cur = await _channel.invokeMethod<double>('getMediaVolume') ?? 1.0;
+    final paused = await _channel.invokeMethod<bool>('getPausedState') ?? false;
+    if (mounted) {
+      setState(() {
+        _volume = cur.clamp(0.0, 1.0);
+        _isPaused = paused;
+      });
+    }
+  }
+
+  Future<void> _toggleTempPause() async {
+    final nextState = !_isPaused;
+    await _channel.invokeMethod('setPausedState', {'paused': nextState});
+    if (mounted) setState(() => _isPaused = nextState);
   }
 
   Future<void> _tick() async {
@@ -846,31 +918,42 @@ class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
                 padding: const EdgeInsets.all(20),
                 children: [
                   Card(
-                    color: const Color(0xFF075E54),
+                    color: _isPaused ? Colors.blueGrey.shade800 : const Color(0xFF075E54),
                     child: Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: const EdgeInsets.all(22),
                       child: Column(
                         children: [
-                          const Icon(Icons.record_voice_over, size: 48, color: Color(0xFF25D366)),
-                          const SizedBox(height: 10),
-                          Text(AppStrings.t(widget.lang, 'active_title'), style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.white)),
+                          Icon(
+                            _isPaused ? Icons.voice_over_off : Icons.record_voice_over,
+                            size: 46,
+                            color: _isPaused ? Colors.amber : const Color(0xFF25D366),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            AppStrings.t(widget.lang, _isPaused ? 'paused_title' : 'active_title'),
+                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Colors.white),
+                            textAlign: TextAlign.center,
+                          ),
                           const SizedBox(height: 6),
                           Text(AppStrings.t(widget.lang, 'remaining'), style: const TextStyle(color: Colors.white70)),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 6),
                           Text(_formatRemaining(), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Color(0xFF25D366))),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 16),
+                  Text(
+                    AppStrings.t(widget.lang, 'vol_tip'),
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF25D366)),
+                  ),
+                  const SizedBox(height: 6),
                   Text('${AppStrings.t(widget.lang, 'volume')}: ${(_volume * 100).round()}%'),
                   Slider(
                     value: _volume,
                     activeColor: const Color(0xFF25D366),
                     onChanged: (v) async {
                       setState(() => _volume = v);
-                      final prefs = await SharedPreferences.getInstance();
-                      await prefs.setDouble('media_vol', v);
                       await _channel.invokeMethod('setMediaVolume', {'level': v});
                     },
                   ),
@@ -879,16 +962,30 @@ class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
                     label: Text(AppStrings.t(widget.lang, 'test_voice')),
                     onPressed: () => _channel.invokeMethod('testVoice', {'text': AppStrings.t(widget.lang, 'test_phrase'), 'lang': widget.lang}),
                   ),
-                  const SizedBox(height: 28),
+                  const SizedBox(height: 14),
                   ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: _isPaused ? const Color(0xFF25D366) : Colors.amber.shade700,
+                      foregroundColor: Colors.black,
+                      minimumSize: const Size.fromHeight(50),
+                    ),
+                    icon: Icon(_isPaused ? Icons.play_arrow_rounded : Icons.pause_circle_filled),
+                    label: Text(
+                      AppStrings.t(widget.lang, _isPaused ? 'resume_temp' : 'pause_temp'),
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                    ),
+                    onPressed: _toggleTempPause,
+                  ),
+                  const SizedBox(height: 14),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(50)),
                     icon: const Icon(Icons.power_settings_new),
                     label: Text(AppStrings.t(widget.lang, 'turn_off'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                     onPressed: () => _stopAndGoHome(expired: false),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
                     icon: const Icon(Icons.refresh),
                     label: Text(AppStrings.t(widget.lang, 'restart'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                     onPressed: () => _stopAndGoHome(expired: false),
