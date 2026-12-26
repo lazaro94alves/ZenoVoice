@@ -193,7 +193,7 @@ class AppStrings {
       'test_phrase': 'Un nuevo mensaje de AlertVoice',
       'plan_24h': '24 Horas (1 Anuncio)',
       'plan_3d': '3 Días (3 Anuncios)',
-      'plan_7d': '7 Días (5 Anuncios)',
+      'plan_7d': '7 Días (5 Anúncios)',
       'active_title': 'AlertVoice Activo',
       'paused_title': 'Lectura Pausada Temporalmente',
       'remaining': 'Tiempo Restante',
@@ -412,6 +412,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     );
   }
 }
+
 class PermissionsScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
@@ -451,7 +452,11 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _checkAll();
+    if (state == AppLifecycleState.resumed) {
+      _checkAll();
+      Future.delayed(const Duration(milliseconds: 600), _checkAll);
+      Future.delayed(const Duration(milliseconds: 1200), _checkAll);
+    }
   }
 
   Future<void> _checkAll() async {
@@ -593,17 +598,48 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
   double _volume = 1.0;
   bool _loadingAd = false;
   bool _cancelled = false;
+  RewardedAd? _preloadedAd;
+  bool _isPreloading = false;
 
   @override
   void initState() {
     super.initState();
     _syncSystemVolume();
+    _preloadAd();
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onSystemVolumeChanged' && mounted) {
         final v = (call.arguments as num?)?.toDouble() ?? 1.0;
         setState(() => _volume = v.clamp(0.0, 1.0));
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _preloadedAd?.dispose();
+    super.dispose();
+  }
+
+  void _preloadAd() {
+    if (_preloadedAd != null || _isPreloading) return;
+    _isPreloading = true;
+    RewardedAd.load(
+      adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+      request: const AdRequest(),
+      rewardedAdLoadCallback: RewardedAdLoadCallback(
+        onAdLoaded: (ad) {
+          _isPreloading = false;
+          if (!mounted) {
+            ad.dispose();
+            return;
+          }
+          _preloadedAd = ad;
+        },
+        onAdFailedToLoad: (_) {
+          _isPreloading = false;
+        },
+      ),
+    );
   }
 
   Future<void> _syncSystemVolume() async {
@@ -617,39 +653,48 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     await _watchSingleAd(hours, 1, totalAds);
   }
 
+  void _displayReadyAd(RewardedAd ad, int hours, int currentStep, int totalAds) {
+    bool earned = false;
+    ad.fullScreenContentCallback = FullScreenContentCallback(
+      onAdDismissedFullScreenContent: (closedAd) async {
+        closedAd.dispose();
+        if (!mounted) return;
+        setState(() => _loadingAd = false);
+        if (!earned || _cancelled) return;
+        if (currentStep >= totalAds) {
+          await _grantAndGoToActiveScreen(hours);
+        } else {
+          _showNextAdPrompt(hours, currentStep, totalAds);
+        }
+      },
+      onAdFailedToShowFullScreenContent: (failedAd, _) {
+        failedAd.dispose();
+        if (mounted) setState(() => _loadingAd = false);
+      },
+    );
+    ad.show(onUserEarnedReward: (_, __) => earned = true);
+    if (currentStep < totalAds) _preloadAd();
+  }
+
   Future<void> _watchSingleAd(int hours, int currentStep, int totalAds) async {
     if (_cancelled || !mounted) return;
+    final ready = _preloadedAd;
+    if (ready != null) {
+      _preloadedAd = null;
+      _displayReadyAd(ready, hours, currentStep, totalAds);
+      return;
+    }
     setState(() => _loadingAd = true);
-    bool earned = false;
-
     RewardedAd.load(
       adUnitId: 'ca-app-pub-3940256099942544/5224354917',
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
-          if (_cancelled) {
+          if (_cancelled || !mounted) {
             ad.dispose();
             return;
           }
-          ad.fullScreenContentCallback = FullScreenContentCallback(
-            onAdDismissedFullScreenContent: (ad) async {
-              ad.dispose();
-              if (!mounted) return;
-              setState(() => _loadingAd = false);
-              if (!earned || _cancelled) return;
-
-              if (currentStep >= totalAds) {
-                await _grantAndGoToActiveScreen(hours);
-              } else {
-                _showNextAdPrompt(hours, currentStep, totalAds);
-              }
-            },
-            onAdFailedToShowFullScreenContent: (ad, _) {
-              ad.dispose();
-              if (mounted) setState(() => _loadingAd = false);
-            },
-          );
-          ad.show(onUserEarnedReward: (_, __) => earned = true);
+          _displayReadyAd(ad, hours, currentStep, totalAds);
         },
         onAdFailedToLoad: (_) {
           if (mounted) setState(() => _loadingAd = false);
@@ -790,7 +835,6 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     );
   }
 }
-
 class ActiveCountdownScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
