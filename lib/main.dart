@@ -97,10 +97,11 @@ class AppStrings {
       'privacy': 'Privacy Policy',
       'privacy_body': 'AlertVoice processes incoming private chat and missed call alerts locally in temporary memory solely to announce sender names aloud. Message content, contacts, and audio are never read, stored, or sent to external servers. Independent utility app not affiliated with WhatsApp or Meta.',
       'perm_title': 'Required Permissions',
-      'perm_desc': 'Grant these permissions once so AlertVoice can announce private alerts and show the floating stop bar.',
+      'perm_desc': 'Grant these 4 permissions once so AlertVoice stays active in the background and announces private alerts.',
       'perm_notif': '1. Notification Access (AlertVoice)',
       'perm_overlay': '2. Floating Stop Bar Overlay',
       'perm_alert': '3. Silent Status Notification',
+      'perm_battery': '4. Unrestricted Battery Usage',
       'granted': 'Granted ✓',
       'grant': 'Enable',
       'next': 'Continue to Activation',
@@ -129,10 +130,11 @@ class AppStrings {
       'privacy': 'Política de Privacidade',
       'privacy_body': 'O AlertVoice processa alertas de mensagens privadas e ligações perdidas apenas na memória temporária do aparelho para anunciar quem entrou em contato. O conteúdo das mensagens e seus contatos nunca são lidos, salvos ou enviados para servidores. Aplicativo independente sem vínculo com WhatsApp ou Meta.',
       'perm_title': 'Permissões Necessárias',
-      'perm_desc': 'Libere estas permissões apenas na primeira vez para anunciar alertas privados e exibir a barra flutuante.',
+      'perm_desc': 'Libere estas 4 permissões apenas na primeira vez para manter o AlertVoice ativo e anunciar alertas privados.',
       'perm_notif': '1. Acesso às Notificações (AlertVoice)',
       'perm_overlay': '2. Barra Flutuante à Direita',
       'perm_alert': '3. Notificação Silenciosa de Status',
+      'perm_battery': '4. Uso Irrestrito de Bateria',
       'granted': 'Ativado ✓',
       'grant': 'Ativar',
       'next': 'Ir para Ativação',
@@ -161,10 +163,11 @@ class AppStrings {
       'privacy': 'Política de Privacidad',
       'privacy_body': 'AlertVoice procesa alertas de chats privados y llamadas perdidas localmente en memoria temporal solo para anunciar quién te contactó. El contenido de los mensajes y tus contactos nunca se leen, guardan ni envían a servidores. Aplicación independiente sin afiliación con WhatsApp o Meta.',
       'perm_title': 'Permisos Necesarios',
-      'perm_desc': 'Concede estos permisos una sola vez para anunciar alertas privadas y mostrar la barra flotante.',
+      'perm_desc': 'Concede estos 4 permisos una sola vez para mantener AlertVoice activo y anunciar alertas privadas.',
       'perm_notif': '1. Acceso a Notificaciones (AlertVoice)',
       'perm_overlay': '2. Barra Flotante a la Derecha',
       'perm_alert': '3. Notificación Silenciosa de Estado',
+      'perm_battery': '4. Uso Irrestricto de Batería',
       'granted': 'Activado ✓',
       'grant': 'Activar',
       'next': 'Ir a Activación',
@@ -250,9 +253,10 @@ class WelcomeScreen extends StatelessWidget {
     final notifOk = await channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
     final overlayOk = await channel.invokeMethod<bool>('canDrawOverlays') ?? false;
     final alertOk = await Permission.notification.isGranted;
+    final batteryOk = await channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
 
     if (!context.mounted) return;
-    if (notifOk && overlayOk && alertOk) {
+    if (notifOk && overlayOk && alertOk && batteryOk) {
       Navigator.push(
         context,
         MaterialPageRoute(
@@ -389,6 +393,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
   bool _notifOk = false;
   bool _overlayOk = false;
   bool _alertOk = false;
+  bool _batteryOk = false;
 
   @override
   void initState() {
@@ -412,11 +417,13 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     final n = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
     final o = await _channel.invokeMethod<bool>('canDrawOverlays') ?? false;
     final a = await Permission.notification.isGranted;
+    final b = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
     if (!mounted) return;
     setState(() {
       _notifOk = n;
       _overlayOk = o;
       _alertOk = a;
+      _batteryOk = b;
     });
   }
 
@@ -439,7 +446,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
 
   @override
   Widget build(BuildContext context) {
-    final allReady = _notifOk && _overlayOk && _alertOk;
+    final allReady = _notifOk && _overlayOk && _alertOk && _batteryOk;
     return Scaffold(
       appBar: AppBar(title: Text(AppStrings.t(widget.lang, 'perm_title'))),
       body: SafeArea(
@@ -452,14 +459,15 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                 padding: const EdgeInsets.all(20),
                 children: [
                   Text(AppStrings.t(widget.lang, 'perm_desc')),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
                   _permTile(AppStrings.t(widget.lang, 'perm_notif'), _notifOk, () => _channel.invokeMethod('openNotificationListenerSettings')),
                   _permTile(AppStrings.t(widget.lang, 'perm_overlay'), _overlayOk, () => _channel.invokeMethod('openOverlaySettings')),
                   _permTile(AppStrings.t(widget.lang, 'perm_alert'), _alertOk, () async {
                     await Permission.notification.request();
                     _checkAll();
                   }),
-                  const SizedBox(height: 24),
+                  _permTile(AppStrings.t(widget.lang, 'perm_battery'), _batteryOk, () => _channel.invokeMethod('requestBatteryUnrestricted')),
+                  const SizedBox(height: 22),
                   SizedBox(
                     height: 52,
                     child: ElevatedButton(
@@ -586,26 +594,34 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
       context: context,
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
-        content: Text(bodyMsg, style: const TextStyle(fontSize: 16)),
-        actions: [
-          TextButton(
-            onPressed: () {
-              _cancelled = true;
-              Navigator.pop(ctx);
-            },
-            child: Text(AppStrings.t(widget.lang, 'cancel'), style: const TextStyle(color: Colors.grey)),
-          ),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              _watchSingleAd(hours, nextStep, totalAds);
-            },
-            child: Text(
-              nextBtnLabel,
-              style: const TextStyle(color: Color(0xFF00A884), fontWeight: FontWeight.bold),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(bodyMsg, style: const TextStyle(fontSize: 16)),
+            const SizedBox(height: 18),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF25D366),
+                foregroundColor: Colors.black,
+                minimumSize: const Size.fromHeight(46),
+              ),
+              onPressed: () {
+                Navigator.pop(ctx);
+                _watchSingleAd(hours, nextStep, totalAds);
+              },
+              child: Text(nextBtnLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
-          ),
-        ],
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: () {
+                _cancelled = true;
+                Navigator.pop(ctx);
+              },
+              child: Text(AppStrings.t(widget.lang, 'cancel'), style: const TextStyle(color: Colors.grey)),
+            ),
+          ],
+        ),
       ),
     );
   }
