@@ -1,28 +1,25 @@
 package com.lazaro.zenovoice
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
+import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import android.view.Gravity
-import android.view.View
-import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.widget.Toast
+import androidx.core.app.NotificationCompat
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -35,26 +32,83 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var isSpeaking = false
     private var lastCallLockKey = ""
     private var lastCallLockTime = 0L
-    private var lastMsgLockKey = ""
-    private var lastMsgLockTime = 0L
+    private val senderLastSpokenTime = ConcurrentHashMap<String, Long>()
     private val ignoredInitialSignatures = ConcurrentHashMap.newKeySet<String>()
     private val recentlyCanceledKeys = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var floatingView: View? = null
-    private var windowManager: WindowManager? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
 
     override fun onCreate() {
         super.onCreate()
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         initTtsEngine(true)
+        val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < prefs.getLong("expiry_millis", 0L)) {
+            promoteToForeground()
+        }
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         snapshotCurrentNotifications()
-        mainHandler.post {
-            Toast.makeText(this, "AlertVoice: Serviço Conectado!", Toast.LENGTH_SHORT).show()
+        val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < prefs.getLong("expiry_millis", 0L)) {
+            promoteToForeground()
         }
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+        if (System.currentTimeMillis() < prefs.getLong("expiry_millis", 0L) &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                requestRebind(ComponentName(this, WhatsAppNotificationService::class.java))
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun promoteToForeground() {
+        try {
+            val channelId = "alertvoice_fgs_channel"
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(channelId, "AlertVoice Active", NotificationManager.IMPORTANCE_MIN).apply {
+                    setShowBadge(false)
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                nm.createNotificationChannel(ch)
+            }
+            val openIntent = PendingIntent.getActivity(
+                this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE
+            )
+            val notif = NotificationCompat.Builder(this, channelId)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .setContentTitle("AlertVoice")
+                .setContentText("AlertVoice Active")
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setOngoing(true)
+                .setSilent(true)
+                .setContentIntent(openIntent)
+                .build()
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(9001, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(9001, notif)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun demoteForeground() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun snapshotCurrentNotifications() {
@@ -68,7 +122,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             }
         } catch (_: Exception) {}
     }
-
     private fun initTtsEngine(useGoogleEngine: Boolean) {
         try {
             tts?.shutdown()
@@ -86,16 +139,14 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (status == TextToSpeech.SUCCESS) {
             isTtsReady = true
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    mainHandler.post { showFloatingBar() }
-                }
+                override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
                     mainHandler.post {
                         isSpeaking = false
                         if (speechQueue.isEmpty()) {
-                            hideFloatingBar()
+                            releaseAudioDucking()
                         } else {
-                            mainHandler.postDelayed({ processNextInQueue() }, 1500L)
+                            mainHandler.postDelayed({ processNextInQueue() }, 1200L)
                         }
                     }
                 }
@@ -103,7 +154,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                 override fun onError(utteranceId: String?) {
                     mainHandler.post {
                         isSpeaking = false
-                        hideFloatingBar()
+                        releaseAudioDucking()
                     }
                 }
             })
@@ -114,7 +165,14 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            "ACTION_STOP_ALL" -> stopAndClearAll()
+            "ACTION_START_FOREGROUND" -> {
+                snapshotCurrentNotifications()
+                promoteToForeground()
+            }
+            "ACTION_STOP_ALL" -> {
+                stopAndClearAll()
+                demoteForeground()
+            }
             "ACTION_SNAPSHOT_EXISTING" -> snapshotCurrentNotifications()
         }
         return START_STICKY
@@ -125,6 +183,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             recentlyCanceledKeys[sbn.key] = System.currentTimeMillis()
         }
     }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val pkg = sbn?.packageName ?: return
         if (pkg != "com.whatsapp" && pkg != "com.whatsapp.w4b") return
@@ -132,15 +191,22 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
         val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
         val expiryMillis = prefs.getLong("expiry_millis", 0L)
+        val activatedAt = prefs.getLong("activated_at", 0L)
+        val isPaused = prefs.getBoolean("is_paused", false)
         val now = System.currentTimeMillis()
 
         recentlyCanceledKeys.entries.removeIf { (now - it.value) > 10000L }
 
-        if (now > expiryMillis) return
+        if (now > expiryMillis || isPaused) return
+
+        val notifWhen = sbn.notification.`when`
+        if (notifWhen > 0L && activatedAt > 0L && notifWhen < (activatedAt - 2500L)) return
 
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
 
         if (title.isEmpty() || text.isEmpty()) return
 
@@ -166,39 +232,36 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val isGroup = title.contains(":") || extras.getBoolean("android.isGroupConversation", false)
         if (isGroup) return
 
-        val combined = "$lowerTitle $lowerText"
-        val isVideoCall = combined.contains("vídeo") || combined.contains("video")
-        val isVoiceCall = !isVideoCall && (combined.contains("chamada de voz") ||
-            combined.contains("voice call") || combined.contains("llamada") ||
-            combined.contains("ligação"))
+        val combined = "$lowerTitle $lowerText ${subText.lowercase()} ${bigText.lowercase()}"
+        val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL
+        val isVideoCall = combined.contains("vídeo") || combined.contains("video") || combined.contains("videollamada")
+        val isVoiceCall = !isVideoCall && (isCallCategory || combined.contains("chamada") ||
+            combined.contains("voice call") || combined.contains("missed call") ||
+            combined.contains("llamada") || combined.contains("ligação") ||
+            lowerText == "perdida" || lowerText == "missed")
 
         val titleIsCallLabel = lowerTitle.contains("chamada") || lowerTitle.contains("ligação") ||
             lowerTitle.contains("call") || lowerTitle.contains("llamada") || lowerTitle.contains("videollamada")
         val realSender = if (titleIsCallLabel) text else title
 
-        val callType = when {
-            isVideoCall -> "VIDEO"
-            isVoiceCall -> "VOICE"
-            else -> "MSG"
-        }
-
-        if (callType != "MSG") {
-            val lockKey = "$realSender|$callType"
-            if (lockKey == lastCallLockKey && (now - lastCallLockTime) < 15000L) return
-            lastCallLockKey = lockKey
-            lastCallLockTime = now
-        } else {
-            val msgKey = "$realSender|$text"
-            if (msgKey == lastMsgLockKey && (now - lastMsgLockTime) < 2500L) return
-            lastMsgLockKey = msgKey
-            lastMsgLockTime = now
-        }
-
-        val lang = prefs.getString("app_lang", "en") ?: "en"
         val isUnknown = isUnknownPhoneNumber(realSender)
         val cleanName = sanitizeContactName(realSender)
         if (!isUnknown && cleanName.isEmpty()) return
 
+        val senderKey = if (isUnknown) "UNKNOWN" else cleanName.lowercase()
+
+        if (isVoiceCall || isVideoCall) {
+            val callLock = "$senderKey|CALL"
+            if (callLock == lastCallLockKey && (now - lastCallLockTime) < 20000L) return
+            lastCallLockKey = callLock
+            lastCallLockTime = now
+        } else {
+            val lastTime = senderLastSpokenTime[senderKey] ?: 0L
+            if ((now - lastTime) < 40000L) return
+            senderLastSpokenTime[senderKey] = now
+        }
+
+        val lang = prefs.getString("app_lang", "en") ?: "en"
         val spokenText = buildSpokenPhrase(lang, cleanName, isUnknown, isVoiceCall, isVideoCall)
         if (spokenText.isEmpty()) return
 
@@ -210,7 +273,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             waitForRingtoneAndSpeak(spokenText)
         }, delay)
     }
-
     private fun isUnknownPhoneNumber(raw: String): Boolean {
         val cleaned = raw.replace(Regex("[+\\s\\-()\\u200E\\u200F]"), "")
         return cleaned.length >= 7 && cleaned.all { it.isDigit() }
@@ -221,6 +283,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             .replace(Regex("\\s+"), " ")
             .trim()
     }
+
     private fun buildSpokenPhrase(
         lang: String, cleanName: String,
         isUnknown: Boolean, isVoiceCall: Boolean, isVideoCall: Boolean
@@ -273,6 +336,33 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (!isSpeaking) processNextInQueue()
     }
 
+    private fun requestAudioDucking() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(attrs)
+                .build()
+            audioFocusRequest?.let { am.requestAudioFocus(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        }
+    }
+
+    private fun releaseAudioDucking() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            am.abandonAudioFocus(null)
+        }
+    }
+
     private fun selectBestFemaleVoice(locale: Locale) {
         try {
             val voices = tts?.voices ?: return
@@ -294,7 +384,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
     private fun processNextInQueue() {
         val nextPhrase = speechQueue.poll() ?: run {
-            hideFloatingBar()
+            releaseAudioDucking()
             return
         }
         if (!isTtsReady || tts == null) return
@@ -321,6 +411,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
+        requestAudioDucking()
         isSpeaking = true
         tts?.speak(nextPhrase, TextToSpeech.QUEUE_FLUSH, params, "alert_${System.currentTimeMillis()}")
     }
@@ -329,64 +420,12 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         speechQueue.clear()
         tts?.stop()
         isSpeaking = false
-        hideFloatingBar()
-    }
-
-    private fun showFloatingBar() {
-        if (floatingView != null || !Settings.canDrawOverlays(this)) return
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 14, 20, 14)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#075E54"))
-                cornerRadius = 50f
-                setStroke(2, Color.parseColor("#25D366"))
-            }
-        }
-        val label = TextView(this).apply {
-            text = "🔊 AlertVoice"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-        }
-        val closeBtn = TextView(this).apply {
-            text = "  ✕"
-            setTextColor(Color.parseColor("#FFCDD2"))
-            textSize = 16f
-            setPadding(12, 4, 8, 4)
-            setOnClickListener { stopAndClearAll() }
-        }
-        layout.addView(label)
-        layout.addView(closeBtn)
-
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-        else WindowManager.LayoutParams.TYPE_PHONE
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = 18
-            y = 135
-        }
-        floatingView = layout
-        try { windowManager?.addView(layout, params) } catch (_: Exception) {}
-    }
-
-    private fun hideFloatingBar() {
-        floatingView?.let {
-            try { windowManager?.removeView(it) } catch (_: Exception) {}
-        }
-        floatingView = null
+        releaseAudioDucking()
     }
 
     override fun onDestroy() {
         stopAndClearAll()
+        demoteForeground()
         tts?.shutdown()
         super.onDestroy()
     }
