@@ -9,6 +9,7 @@ import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.speech.tts.TextToSpeech
@@ -61,6 +62,26 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     result.success(true)
                 }
+                "isBatteryUnrestricted" -> {
+                    val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                    val ok = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        pm.isIgnoringBatteryOptimizations(packageName)
+                    } else true
+                    result.success(ok)
+                }
+                "requestBatteryUnrestricted" -> {
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:$packageName")
+                        )
+                        startActivity(intent)
+                    } catch (_: Exception) {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                    result.success(true)
+                }
+
                 "setTimerState" -> {
                     val expiry = (call.argument<Number>("expiryMillis") ?: 0L).toLong()
                     val activated = (call.argument<Number>("activatedAt") ?: 0L).toLong()
@@ -77,6 +98,12 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     if (expiry > System.currentTimeMillis()) {
                         ExpiryAlarmReceiver.scheduleExpiryAlarm(this, expiry)
                         rebindListener()
+                        try {
+                            val snap = Intent(this, WhatsAppNotificationService::class.java).apply {
+                                action = "ACTION_SNAPSHOT_EXISTING"
+                            }
+                            startService(snap)
+                        } catch (_: Exception) {}
                     } else {
                         ExpiryAlarmReceiver.cancelExpiryAlarm(this)
                     }
@@ -88,7 +115,6 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     prefs.edit().putString("app_lang", lang).apply()
                     result.success(true)
                 }
-
                 "testVoice" -> {
                     val text = call.argument<String>("text") ?: "AlertVoice"
                     val lang = call.argument<String>("lang") ?: "en"
