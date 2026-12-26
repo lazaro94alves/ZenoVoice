@@ -3,17 +3,19 @@ package com.lazaro.zenovoice
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.speech.tts.TextToSpeech
 import android.text.TextUtils
-import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -21,22 +23,35 @@ import java.util.Locale
 
 class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     private val channelName = "com.lazaro.zenovoice/native"
+    private var methodChannel: MethodChannel? = null
     private var previewTts: TextToSpeech? = null
     private var previewReady = false
-    private var lastTtsStatus = -99
+    private var volumeObserver: ContentObserver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         previewTts = TextToSpeech(this, this, "com.google.android.tts")
+        registerVolumeObserver()
+    }
+
+    private fun registerVolumeObserver() {
+        volumeObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                super.onChange(selfChange)
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                methodChannel?.invokeMethod("onSystemVolumeChanged", cur.toDouble() / max.toDouble())
+            }
+        }
+        contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, volumeObserver!!)
     }
 
     override fun onInit(status: Int) {
-        lastTtsStatus = status
         if (status == TextToSpeech.SUCCESS) {
             previewReady = true
         } else {
             previewTts = TextToSpeech(this) { s ->
-                lastTtsStatus = s
                 if (s == TextToSpeech.SUCCESS) previewReady = true
             }
         }
@@ -44,17 +59,13 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
+        methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        methodChannel?.setMethodCallHandler { call, result ->
             val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
             when (call.method) {
                 "isNotificationServiceEnabled" -> result.success(isNotificationListenerEnabled())
                 "openNotificationListenerSettings" -> {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    result.success(true)
-                }
-                "canDrawOverlays" -> result.success(Settings.canDrawOverlays(this))
-                "openOverlaySettings" -> {
-                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                     result.success(true)
                 }
                 "isBatteryUnrestricted" -> {
@@ -76,6 +87,29 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     }
                     result.success(true)
                 }
+                "getMediaVolume" -> {
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    result.success(cur.toDouble() / max.toDouble())
+                }
+                "setMediaVolume" -> {
+                    val level = call.argument<Double>("level") ?: 1.0
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val target = (level * max).toInt().coerceIn(0, max)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    result.success(true)
+                }
+                "setPausedState" -> {
+                    val paused = call.argument<Boolean>("paused") ?: false
+                    prefs.edit().putBoolean("is_paused", paused).apply()
+                    if (!paused) {
+                        sendServiceCommand("ACTION_SNAPSHOT_EXISTING")
+                    }
+                    result.success(true)
+                }
+                "getPausedState" -> result.success(prefs.getBoolean("is_paused", false))
                 "setTimerState" -> {
                     val expiry = (call.argument<Number>("expiryMillis") ?: 0L).toLong()
                     val activated = (call.argument<Number>("activatedAt") ?: 0L).toLong()
@@ -85,6 +119,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     prefs.edit()
                         .putLong("expiry_millis", expiry)
                         .putLong("activated_at", activated)
+                        .putBoolean("is_paused", false)
                         .putString("app_lang", lang)
                         .putString("expired_title", expTitle)
                         .putString("expired_body", expBody)
@@ -92,14 +127,10 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     if (expiry > System.currentTimeMillis()) {
                         ExpiryAlarmReceiver.scheduleExpiryAlarm(this, expiry)
                         rebindListener()
-                        try {
-                            val snap = Intent(this, WhatsAppNotificationService::class.java).apply {
-                                action = "ACTION_SNAPSHOT_EXISTING"
-                            }
-                            startService(snap)
-                        } catch (_: Exception) {}
+                        sendServiceCommand("ACTION_START_FOREGROUND")
                     } else {
                         ExpiryAlarmReceiver.cancelExpiryAlarm(this)
+                        sendServiceCommand("ACTION_STOP_ALL")
                     }
                     result.success(true)
                 }
@@ -117,12 +148,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 }
                 "stopAllVoice" -> {
                     try { previewTts?.stop() } catch (_: Exception) {}
-                    try {
-                        val intent = Intent(this, WhatsAppNotificationService::class.java).apply {
-                            action = "ACTION_STOP_ALL"
-                        }
-                        startService(intent)
-                    } catch (_: Exception) {}
+                    sendServiceCommand("ACTION_STOP_ALL")
                     result.success(true)
                 }
                 "showSilentExpiredNotification" -> {
@@ -131,24 +157,26 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     ExpiryAlarmReceiver.showSilentNotification(this, title, body)
                     result.success(true)
                 }
-                "setMediaVolume" -> {
-                    val level = call.argument<Double>("level") ?: 0.90
-                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
-                    val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val target = (level * max).toInt().coerceIn(0, max)
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
-                    result.success(true)
-                }
                 else -> result.notImplemented()
             }
         }
     }
 
+    private fun sendServiceCommand(actionName: String) {
+        try {
+            val intent = Intent(this, WhatsAppNotificationService::class.java).apply {
+                action = actionName
+            }
+            if (actionName == "ACTION_START_FOREGROUND" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun speakPreview(text: String, lang: String) {
-        if (!previewReady || previewTts == null) {
-            Toast.makeText(this, "TTS Status: $lastTtsStatus", Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (!previewReady || previewTts == null) return
         val locale = when (lang) {
             "pt" -> Locale("pt", "BR")
             "es" -> Locale("es", "ES")
@@ -180,8 +208,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
-        val res = previewTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "preview_${System.currentTimeMillis()}")
-        Toast.makeText(this, "Voz: ${previewTts?.voice?.name ?: "padrão"} ($res)", Toast.LENGTH_SHORT).show()
+        previewTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "preview_${System.currentTimeMillis()}")
     }
 
     private fun rebindListener() {
@@ -209,6 +236,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        volumeObserver?.let { contentResolver.unregisterContentObserver(it) }
         try { previewTts?.shutdown() } catch (_: Exception) {}
         super.onDestroy()
     }
