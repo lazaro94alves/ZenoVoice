@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +13,7 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.speech.tts.TextToSpeech
 import android.text.TextUtils
+import android.widget.Toast
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,25 +23,20 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     private val channelName = "com.lazaro.zenovoice/native"
     private var previewTts: TextToSpeech? = null
     private var previewReady = false
-    private var previewEnhancer: LoudnessEnhancer? = null
-    private val previewSessionId = 48292
+    private var lastTtsStatus = -99
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         previewTts = TextToSpeech(this, this, "com.google.android.tts")
-        try {
-            previewEnhancer = LoudnessEnhancer(previewSessionId).apply {
-                setTargetGain(950)
-                enabled = true
-            }
-        } catch (_: Exception) {}
     }
 
     override fun onInit(status: Int) {
+        lastTtsStatus = status
         if (status == TextToSpeech.SUCCESS) {
             previewReady = true
         } else {
             previewTts = TextToSpeech(this) { s ->
+                lastTtsStatus = s
                 if (s == TextToSpeech.SUCCESS) previewReady = true
             }
         }
@@ -81,7 +76,6 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     }
                     result.success(true)
                 }
-
                 "setTimerState" -> {
                     val expiry = (call.argument<Number>("expiryMillis") ?: 0L).toLong()
                     val activated = (call.argument<Number>("activatedAt") ?: 0L).toLong()
@@ -151,7 +145,10 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakPreview(text: String, lang: String) {
-        if (!previewReady || previewTts == null) return
+        if (!previewReady || previewTts == null) {
+            Toast.makeText(this, "TTS Status: $lastTtsStatus", Toast.LENGTH_SHORT).show()
+            return
+        }
         val locale = when (lang) {
             "pt" -> Locale("pt", "BR")
             "es" -> Locale("es", "ES")
@@ -181,10 +178,10 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         previewTts?.setAudioAttributes(attrs)
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-            putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, previewSessionId)
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
-        previewTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "preview_${System.currentTimeMillis()}")
+        val res = previewTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "preview_${System.currentTimeMillis()}")
+        Toast.makeText(this, "Voz: ${previewTts?.voice?.name ?: "padrão"} ($res)", Toast.LENGTH_SHORT).show()
     }
 
     private fun rebindListener() {
@@ -212,7 +209,6 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        try { previewEnhancer?.release() } catch (_: Exception) {}
         try { previewTts?.shutdown() } catch (_: Exception) {}
         super.onDestroy()
     }
