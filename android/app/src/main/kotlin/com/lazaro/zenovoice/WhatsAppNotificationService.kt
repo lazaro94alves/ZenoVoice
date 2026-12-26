@@ -37,6 +37,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var lastCallLockTime = 0L
     private var lastMsgLockKey = ""
     private var lastMsgLockTime = 0L
+    private val ignoredInitialSignatures = ConcurrentHashMap.newKeySet<String>()
     private val recentlyCanceledKeys = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var floatingView: View? = null
@@ -52,6 +53,23 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
                 setTargetGain(950)
                 enabled = true
+            }
+        } catch (_: Exception) {}
+    }
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        snapshotCurrentNotifications()
+    }
+
+    private fun snapshotCurrentNotifications() {
+        try {
+            ignoredInitialSignatures.clear()
+            activeNotifications?.forEach { sbn ->
+                val extras = sbn.notification?.extras
+                val t = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+                val m = extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString() ?: ""
+                ignoredInitialSignatures.add("${sbn.key}|$t|$m")
             }
         } catch (_: Exception) {}
     }
@@ -100,7 +118,10 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == "ACTION_STOP_ALL") stopAndClearAll()
+        when (intent?.action) {
+            "ACTION_STOP_ALL" -> stopAndClearAll()
+            "ACTION_SNAPSHOT_EXISTING" -> snapshotCurrentNotifications()
+        }
         return START_STICKY
     }
 
@@ -116,19 +137,21 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
         val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
         val expiryMillis = prefs.getLong("expiry_millis", 0L)
-        val activatedAt = prefs.getLong("activated_at", 0L)
         val now = System.currentTimeMillis()
 
         recentlyCanceledKeys.entries.removeIf { (now - it.value) > 10000L }
 
         if (now > expiryMillis) return
-        if (sbn.postTime < activatedAt) return
 
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: return
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: return
 
         if (title.isEmpty() || text.isEmpty()) return
+
+        val sig = "${sbn.key}|$title|$text"
+        if (ignoredInitialSignatures.contains(sig)) return
+
         val lowerTitle = title.lowercase()
         val lowerText = text.lowercase()
 
@@ -170,7 +193,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             lastCallLockKey = lockKey
             lastCallLockTime = now
         } else {
-            val msgKey = "$realSender|$text|${sbn.postTime}"
+            val msgKey = "$realSender|$text"
             if (msgKey == lastMsgLockKey && (now - lastMsgLockTime) < 2500L) return
             lastMsgLockKey = msgKey
             lastMsgLockTime = now
