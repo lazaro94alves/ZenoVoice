@@ -8,7 +8,6 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.audiofx.LoudnessEnhancer
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -23,6 +22,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -42,24 +42,19 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private val mainHandler = Handler(Looper.getMainLooper())
     private var floatingView: View? = null
     private var windowManager: WindowManager? = null
-    private var loudnessEnhancer: LoudnessEnhancer? = null
-    private val audioSessionId = 48291
 
     override fun onCreate() {
         super.onCreate()
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         initTtsEngine(true)
-        try {
-            loudnessEnhancer = LoudnessEnhancer(audioSessionId).apply {
-                setTargetGain(950)
-                enabled = true
-            }
-        } catch (_: Exception) {}
     }
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         snapshotCurrentNotifications()
+        mainHandler.post {
+            Toast.makeText(this, "AlertVoice: Serviço Conectado!", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun snapshotCurrentNotifications() {
@@ -324,7 +319,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-            putInt(TextToSpeech.Engine.KEY_PARAM_SESSION_ID, audioSessionId)
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
         isSpeaking = true
@@ -393,7 +387,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
     override fun onDestroy() {
         stopAndClearAll()
-        try { loudnessEnhancer?.release() } catch (_: Exception) {}
         tts?.shutdown()
         super.onDestroy()
     }
