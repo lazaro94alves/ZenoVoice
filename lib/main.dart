@@ -102,6 +102,7 @@ class AppStrings {
       'perm_overlay': '2. Floating Stop Bar Overlay',
       'perm_alert': '3. Silent Status Notification',
       'perm_battery': '4. Unrestricted Battery Usage',
+      'battery_guide': 'Tap (OK) / (Allow) or select (No restrictions)',
       'granted': 'Granted ✓',
       'grant': 'Enable',
       'next': 'Continue to Activation',
@@ -135,6 +136,7 @@ class AppStrings {
       'perm_overlay': '2. Barra Flutuante à Direita',
       'perm_alert': '3. Notificação Silenciosa de Status',
       'perm_battery': '4. Uso Irrestrito de Bateria',
+      'battery_guide': 'Aperte em (OK) ou em (Nenhuma restrição)',
       'granted': 'Ativado ✓',
       'grant': 'Ativar',
       'next': 'Ir para Ativação',
@@ -168,6 +170,7 @@ class AppStrings {
       'perm_overlay': '2. Barra Flotante a la Derecha',
       'perm_alert': '3. Notificación Silenciosa de Estado',
       'perm_battery': '4. Uso Irrestricto de Batería',
+      'battery_guide': 'Toca en (OK) / (Permitir) o en (Sin restricciones)',
       'granted': 'Activado ✓',
       'grant': 'Activar',
       'next': 'Ir a Activación',
@@ -427,6 +430,31 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     });
   }
 
+  void _promptBatteryGuide() {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(
+          AppStrings.t(widget.lang, 'battery_guide'),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF25D366),
+              foregroundColor: Colors.black,
+            ),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _channel.invokeMethod('requestBatteryUnrestricted');
+            },
+            child: const Text('OK', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _permTile(String title, bool ok, VoidCallback onTap) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -466,7 +494,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                     await Permission.notification.request();
                     _checkAll();
                   }),
-                  _permTile(AppStrings.t(widget.lang, 'perm_battery'), _batteryOk, () => _channel.invokeMethod('requestBatteryUnrestricted')),
+                  _permTile(AppStrings.t(widget.lang, 'perm_battery'), _batteryOk, _promptBatteryGuide),
                   const SizedBox(height: 22),
                   SizedBox(
                     height: 52,
@@ -498,7 +526,6 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     );
   }
 }
-
 class PlanActivationScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
