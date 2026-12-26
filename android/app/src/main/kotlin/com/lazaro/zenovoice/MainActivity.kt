@@ -50,11 +50,32 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             previewReady = true
+            warmUpPreviewVoice()
         } else {
             previewTts = TextToSpeech(this) { s ->
-                if (s == TextToSpeech.SUCCESS) previewReady = true
+                if (s == TextToSpeech.SUCCESS) {
+                    previewReady = true
+                    warmUpPreviewVoice()
+                }
             }
         }
+    }
+
+    private fun warmUpPreviewVoice() {
+        try {
+            val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+            val lang = prefs.getString("app_lang", "en") ?: "en"
+            val locale = when (lang) {
+                "pt" -> Locale("pt", "BR")
+                "es" -> Locale("es", "ES")
+                else -> Locale.US
+            }
+            previewTts?.language = locale
+            selectInstantFemaleVoice(locale)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                previewTts?.playSilentUtterance(10L, TextToSpeech.QUEUE_FLUSH, "warmup")
+            }
+        } catch (_: Exception) {}
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -65,6 +86,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             when (call.method) {
                 "isNotificationServiceEnabled" -> result.success(isNotificationListenerEnabled())
                 "openNotificationListenerSettings" -> {
+                    prefs.edit().putBoolean("waiting_notif_return", true).apply()
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                     result.success(true)
                 }
@@ -138,6 +160,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 "syncLang" -> {
                     val lang = call.argument<String>("lang") ?: "en"
                     prefs.edit().putString("app_lang", lang).apply()
+                    warmUpPreviewVoice()
                     result.success(true)
                 }
                 "testVoice" -> {
@@ -175,6 +198,25 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         } catch (_: Exception) {}
     }
 
+    private fun selectInstantFemaleVoice(locale: Locale) {
+        try {
+            val voices = previewTts?.voices ?: return
+            val langVoices = voices.filter {
+                it.locale.language.equals(locale.language, true) &&
+                (!it.locale.country.equals("PT", true) || !locale.language.equals("pt", true))
+            }
+            val best = langVoices.firstOrNull {
+                val n = it.name.lowercase()
+                !it.isNetworkConnectionRequired &&
+                (n.contains("afs") || n.contains("ptd") || n.contains("sfg") || n.contains("tpf") || n.contains("ana") || n.contains("female"))
+            } ?: langVoices.firstOrNull {
+                val n = it.name.lowercase()
+                !it.isNetworkConnectionRequired && !n.contains("male") && !n.contains("jab") && !n.contains("wrd")
+            } ?: langVoices.firstOrNull()
+            if (best != null) previewTts?.voice = best
+        } catch (_: Exception) {}
+    }
+
     private fun speakPreview(text: String, lang: String) {
         if (!previewReady || previewTts == null) return
         val locale = when (lang) {
@@ -183,20 +225,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             else -> Locale.US
         }
         previewTts?.language = locale
-        try {
-            val voices = previewTts?.voices
-            val best = voices?.firstOrNull {
-                it.locale.language.equals(locale.language, true) &&
-                (!it.locale.country.equals("PT", true) || !locale.language.equals("pt", true)) &&
-                (it.name.lowercase().contains("afs") || it.name.lowercase().contains("ptd") ||
-                 it.name.lowercase().contains("sfg") || it.name.lowercase().contains("female")) &&
-                it.name.lowercase().contains("network")
-            } ?: voices?.firstOrNull {
-                it.locale.language.equals(locale.language, true) && it.name.lowercase().contains("network")
-            }
-            if (best != null) previewTts?.voice = best
-        } catch (_: Exception) {}
-
+        selectInstantFemaleVoice(locale)
         previewTts?.setPitch(1.03f)
         previewTts?.setSpeechRate(0.98f)
         val attrs = AudioAttributes.Builder()
