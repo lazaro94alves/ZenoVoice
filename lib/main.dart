@@ -33,10 +33,7 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     final expiry = await _channel.invokeMethod<int>('getTimerState') ?? 0;
-    if (!prefs.containsKey('vol_initialized')) {
-      await prefs.setBool('vol_initialized', true);
-      await _channel.invokeMethod('setMediaVolume', {'level': 1.0});
-    }
+    await _channel.invokeMethod('setMediaVolume', {'level': 1.0});
     setState(() {
       _lang = prefs.getString('app_lang') ?? 'en';
       _isDark = prefs.getBool('is_dark') ?? true;
@@ -193,7 +190,7 @@ class AppStrings {
       'test_phrase': 'Un nuevo mensaje de AlertVoice',
       'plan_24h': '24 Horas (1 Anuncio)',
       'plan_3d': '3 Días (3 Anuncios)',
-      'plan_7d': '7 Días (5 Anúncios)',
+      'plan_7d': '7 Días (5 Anuncios)',
       'active_title': 'AlertVoice Activo',
       'paused_title': 'Lectura Pausada Temporalmente',
       'remaining': 'Tiempo Restante',
@@ -474,6 +471,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
   void _promptGuideAndOpen(String messageKey, String methodToInvoke) {
     showDialog(
       context: context,
+      barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         content: Text(
           AppStrings.t(widget.lang, messageKey),
@@ -574,7 +572,6 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     );
   }
 }
-
 class PlanActivationScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
@@ -604,7 +601,7 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
   @override
   void initState() {
     super.initState();
-    _syncSystemVolume();
+    _forceMaxVolumeOnOpen();
     _preloadAd();
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onSystemVolumeChanged' && mounted) {
@@ -618,6 +615,11 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
   void dispose() {
     _preloadedAd?.dispose();
     super.dispose();
+  }
+
+  Future<void> _forceMaxVolumeOnOpen() async {
+    await _channel.invokeMethod('setMediaVolume', {'level': 1.0});
+    if (mounted) setState(() => _volume = 1.0);
   }
 
   void _preloadAd() {
@@ -640,11 +642,6 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
         },
       ),
     );
-  }
-
-  Future<void> _syncSystemVolume() async {
-    final cur = await _channel.invokeMethod<double>('getMediaVolume') ?? 1.0;
-    if (mounted) setState(() => _volume = cur.clamp(0.0, 1.0));
   }
 
   Future<void> _startAdSequence(int hours, int totalAds) async {
@@ -883,11 +880,11 @@ class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
   }
 
   Future<void> _initScreenState() async {
-    final cur = await _channel.invokeMethod<double>('getMediaVolume') ?? 1.0;
+    await _channel.invokeMethod('setMediaVolume', {'level': 1.0});
     final paused = await _channel.invokeMethod<bool>('getPausedState') ?? false;
     if (mounted) {
       setState(() {
-        _volume = cur.clamp(0.0, 1.0);
+        _volume = 1.0;
         _isPaused = paused;
       });
     }
