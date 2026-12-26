@@ -25,6 +25,11 @@ jobs:
         run: |
           rm -f android/app/src/main/AndroidManifest.xml
           flutter create --platforms=android --org com.lazaro --project-name zenovoice .
+          cat <<EOF > android/app/proguard-rules.pro
+          -keep class com.lazaro.zenovoice.** { *; }
+          -keepclassmembers class * extends android.service.notification.NotificationListenerService { *; }
+          -keepclassmembers class * extends android.content.BroadcastReceiver { *; }
+          EOF
           python3 -c '
           import os, re
           p = "android/app/src/main/AndroidManifest.xml"
@@ -60,6 +65,11 @@ jobs:
           txt = txt.replace("</application>", svc, 1)
           txt = re.sub(r"android:label=\"[^\"]+\"", "android:label=\"AlertVoice\"", txt, 1)
           open(p, "w").write(txt)
+          bg = "android/app/build.gradle.kts"
+          if os.path.exists(bg):
+              bgt = open(bg).read()
+              bgt = bgt.replace("getByName(\"release\") {", "getByName(\"release\") {\n            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")")
+              open(bg, "w").write(bgt)
           s = "android/settings.gradle.kts"
           if os.path.exists(s):
               st = open(s).read()
