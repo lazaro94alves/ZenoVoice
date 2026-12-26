@@ -30,7 +30,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        previewTts = TextToSpeech(this, this, "com.google.android.tts")
+        previewTts = TextToSpeech(this, this)
         registerVolumeObserver()
     }
 
@@ -50,18 +50,12 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             previewReady = true
-            warmUpPreviewVoice()
-        } else {
-            previewTts = TextToSpeech(this) { s ->
-                if (s == TextToSpeech.SUCCESS) {
-                    previewReady = true
-                    warmUpPreviewVoice()
-                }
-            }
+            configureAndWarmUpPreview()
         }
     }
 
-    private fun warmUpPreviewVoice() {
+    private fun configureAndWarmUpPreview() {
+        if (!previewReady || previewTts == null) return
         try {
             val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
             val lang = prefs.getString("app_lang", "en") ?: "en"
@@ -72,6 +66,13 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             }
             previewTts?.language = locale
             selectInstantFemaleVoice(locale)
+            previewTts?.setPitch(1.03f)
+            previewTts?.setSpeechRate(0.98f)
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            previewTts?.setAudioAttributes(attrs)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 previewTts?.playSilentUtterance(10L, TextToSpeech.QUEUE_FLUSH, "warmup")
             }
@@ -126,9 +127,7 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 "setPausedState" -> {
                     val paused = call.argument<Boolean>("paused") ?: false
                     prefs.edit().putBoolean("is_paused", paused).apply()
-                    if (!paused) {
-                        sendServiceCommand("ACTION_SNAPSHOT_EXISTING")
-                    }
+                    if (!paused) sendServiceCommand("ACTION_SNAPSHOT_EXISTING")
                     result.success(true)
                 }
                 "getPausedState" -> result.success(prefs.getBoolean("is_paused", false))
@@ -160,13 +159,18 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 "syncLang" -> {
                     val lang = call.argument<String>("lang") ?: "en"
                     prefs.edit().putString("app_lang", lang).apply()
-                    warmUpPreviewVoice()
+                    configureAndWarmUpPreview()
                     result.success(true)
                 }
                 "testVoice" -> {
                     val text = call.argument<String>("text") ?: "AlertVoice"
-                    val lang = call.argument<String>("lang") ?: "en"
-                    speakPreview(text, lang)
+                    if (previewReady && previewTts != null) {
+                        val params = Bundle().apply {
+                            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                        }
+                        previewTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "preview_${System.currentTimeMillis()}")
+                    }
                     result.success(true)
                 }
                 "stopAllVoice" -> {
@@ -215,29 +219,6 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             } ?: langVoices.firstOrNull()
             if (best != null) previewTts?.voice = best
         } catch (_: Exception) {}
-    }
-
-    private fun speakPreview(text: String, lang: String) {
-        if (!previewReady || previewTts == null) return
-        val locale = when (lang) {
-            "pt" -> Locale("pt", "BR")
-            "es" -> Locale("es", "ES")
-            else -> Locale.US
-        }
-        previewTts?.language = locale
-        selectInstantFemaleVoice(locale)
-        previewTts?.setPitch(1.03f)
-        previewTts?.setSpeechRate(0.98f)
-        val attrs = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-        previewTts?.setAudioAttributes(attrs)
-        val params = Bundle().apply {
-            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
-            putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
-        }
-        previewTts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "preview_${System.currentTimeMillis()}")
     }
 
     private fun rebindListener() {
