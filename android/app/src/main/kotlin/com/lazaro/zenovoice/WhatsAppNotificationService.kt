@@ -33,6 +33,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var lastCallLockKey = ""
     private var lastCallLockTime = 0L
     private val senderLastSpokenTime = ConcurrentHashMap<String, Long>()
+    private val pendingMsgRunnables = ConcurrentHashMap<String, Runnable>()
     private val ignoredInitialSignatures = ConcurrentHashMap.newKeySet<String>()
     private val recentlyCanceledKeys = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -51,6 +52,15 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         super.onListenerConnected()
         snapshotCurrentNotifications()
         val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("waiting_notif_return", false)) {
+            prefs.edit().putBoolean("waiting_notif_return", false).apply()
+            try {
+                val backIntent = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                }
+                startActivity(backIntent)
+            } catch (_: Exception) {}
+        }
         if (System.currentTimeMillis() < prefs.getLong("expiry_millis", 0L)) {
             promoteToForeground()
         }
@@ -66,7 +76,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             } catch (_: Exception) {}
         }
     }
-
     private fun promoteToForeground() {
         try {
             val channelId = "alertvoice_fgs_channel"
@@ -122,6 +131,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             }
         } catch (_: Exception) {}
     }
+
     private fun initTtsEngine(useGoogleEngine: Boolean) {
         try {
             tts?.shutdown()
@@ -138,6 +148,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             isTtsReady = true
+            warmUpServiceVoice()
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) {}
                 override fun onDone(utteranceId: String?) {
@@ -161,6 +172,23 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         } else {
             mainHandler.postDelayed({ initTtsEngine(false) }, 1200L)
         }
+    }
+
+    private fun warmUpServiceVoice() {
+        try {
+            val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
+            val lang = prefs.getString("app_lang", "en") ?: "en"
+            val locale = when (lang) {
+                "pt" -> Locale("pt", "BR")
+                "es" -> Locale("es", "ES")
+                else -> Locale.US
+            }
+            tts?.language = locale
+            selectBestFemaleVoice(locale)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                tts?.playSilentUtterance(10L, TextToSpeech.QUEUE_FLUSH, "warmup_svc")
+            }
+        } catch (_: Exception) {}
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -196,7 +224,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val now = System.currentTimeMillis()
 
         recentlyCanceledKeys.entries.removeIf { (now - it.value) > 10000L }
-
         if (now > expiryMillis || isPaused) return
 
         val notifWhen = sbn.notification.`when`
@@ -232,14 +259,21 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val isGroup = title.contains(":") || extras.getBoolean("android.isGroupConversation", false)
         if (isGroup) return
 
-        val combined = "$lowerTitle $lowerText ${subText.lowercase()} ${bigText.lowercase()}"
-        val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL
+        val actionsText = sbn.notification.actions?.mapNotNull { it.title?.toString()?.lowercase() }?.joinToString(" ") ?: ""
+        val keyAndTag = "${sbn.key} ${sbn.tag ?: ""}".lowercase()
+        val combined = "$lowerTitle $lowerText ${subText.lowercase()} ${bigText.lowercase()} $actionsText $keyAndTag"
+
+        val hasCallAction = actionsText.contains("recusar") || actionsText.contains("atender") ||
+            actionsText.contains("retornar") || actionsText.contains("decline") ||
+            actionsText.contains("answer") || actionsText.contains("call back") ||
+            actionsText.contains("rechazar") || actionsText.contains("contestar") ||
+            actionsText.contains("devolver")
+        val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL || keyAndTag.contains("call")
         val isVideoCall = combined.contains("vídeo") || combined.contains("video") || combined.contains("videollamada")
-        val isVoiceCall = !isVideoCall && (isCallCategory || combined.contains("chamada") ||
+        val isVoiceCall = !isVideoCall && (isCallCategory || hasCallAction || combined.contains("chamada") ||
             combined.contains("voice call") || combined.contains("missed call") ||
             combined.contains("llamada") || combined.contains("ligação") ||
             lowerText == "perdida" || lowerText == "missed")
-
         val titleIsCallLabel = lowerTitle.contains("chamada") || lowerTitle.contains("ligação") ||
             lowerTitle.contains("call") || lowerTitle.contains("llamada") || lowerTitle.contains("videollamada")
         val realSender = if (titleIsCallLabel) text else title
@@ -249,30 +283,33 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (!isUnknown && cleanName.isEmpty()) return
 
         val senderKey = if (isUnknown) "UNKNOWN" else cleanName.lowercase()
-
-        if (isVoiceCall || isVideoCall) {
-            val callLock = "$senderKey|CALL"
-            if (callLock == lastCallLockKey && (now - lastCallLockTime) < 20000L) return
-            lastCallLockKey = callLock
-            lastCallLockTime = now
-        } else {
-            val lastTime = senderLastSpokenTime[senderKey] ?: 0L
-            if ((now - lastTime) < 40000L) return
-            senderLastSpokenTime[senderKey] = now
-        }
-
         val lang = prefs.getString("app_lang", "en") ?: "en"
         val spokenText = buildSpokenPhrase(lang, cleanName, isUnknown, isVoiceCall, isVideoCall)
         if (spokenText.isEmpty()) return
 
-        val notifKey = sbn.key
-        val delay = if (isVoiceCall || isVideoCall) 2200L else 1000L
-        mainHandler.postDelayed({
-            val canceledAt = recentlyCanceledKeys[notifKey]
-            if (canceledAt != null && (System.currentTimeMillis() - canceledAt) < 1200L) return@postDelayed
-            waitForRingtoneAndSpeak(spokenText)
-        }, delay)
+        if (isVoiceCall || isVideoCall) {
+            pendingMsgRunnables.remove(senderKey)?.let { mainHandler.removeCallbacks(it) }
+            val callLock = "$senderKey|CALL"
+            if (callLock == lastCallLockKey && (now - lastCallLockTime) < 20000L) return
+            lastCallLockKey = callLock
+            lastCallLockTime = now
+            mainHandler.postDelayed({ waitForRingtoneAndSpeak(spokenText) }, 1800L)
+        } else {
+            val lastTime = senderLastSpokenTime[senderKey] ?: 0L
+            if ((now - lastTime) < 40000L) return
+            val notifKey = sbn.key
+            val r = Runnable {
+                pendingMsgRunnables.remove(senderKey)
+                val canceledAt = recentlyCanceledKeys[notifKey]
+                if (canceledAt != null && (System.currentTimeMillis() - canceledAt) < 1200L) return@Runnable
+                senderLastSpokenTime[senderKey] = System.currentTimeMillis()
+                waitForRingtoneAndSpeak(spokenText)
+            }
+            pendingMsgRunnables.put(senderKey, r)?.let { mainHandler.removeCallbacks(it) }
+            mainHandler.postDelayed(r, 1100L)
+        }
     }
+
     private fun isUnknownPhoneNumber(raw: String): Boolean {
         val cleaned = raw.replace(Regex("[+\\s\\-()\\u200E\\u200F]"), "")
         return cleaned.length >= 7 && cleaned.all { it.isDigit() }
@@ -372,11 +409,11 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             }
             val best = langVoices.firstOrNull {
                 val n = it.name.lowercase()
-                (n.contains("afs") || n.contains("ptd") || n.contains("sfg") || n.contains("tpf") || n.contains("female")) &&
-                n.contains("network")
+                !it.isNetworkConnectionRequired &&
+                (n.contains("afs") || n.contains("ptd") || n.contains("sfg") || n.contains("tpf") || n.contains("ana") || n.contains("female"))
             } ?: langVoices.firstOrNull {
                 val n = it.name.lowercase()
-                n.contains("network") && !n.contains("male") && !n.contains("jab") && !n.contains("wrd")
+                !it.isNetworkConnectionRequired && !n.contains("male") && !n.contains("jab") && !n.contains("wrd")
             } ?: langVoices.firstOrNull()
             if (best != null) tts?.voice = best
         } catch (_: Exception) {}
