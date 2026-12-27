@@ -458,6 +458,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     );
   }
 }
+
 class PermissionsScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
@@ -481,6 +482,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
   bool _notifOk = false;
   bool _alertOk = false;
   bool _batteryOk = false;
+  Timer? _pollTimer;
 
   @override
   void initState() {
@@ -488,10 +490,18 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     WidgetsBinding.instance.addObserver(this);
     notifGrantedNotifier.addListener(_onInstantNotifGrant);
     _checkAll();
+    _pollTimer = Timer.periodic(const Duration(milliseconds: 400), (_) {
+      if (!_notifOk || !_batteryOk || !_alertOk) {
+        _checkAll();
+      } else {
+        _pollTimer?.cancel();
+      }
+    });
   }
 
   @override
   void dispose() {
+    _pollTimer?.cancel();
     notifGrantedNotifier.removeListener(_onInstantNotifGrant);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -507,7 +517,9 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkAll();
-      Future.delayed(const Duration(milliseconds: 500), _checkAll);
+      Future.delayed(const Duration(milliseconds: 600), _checkAll);
+      Future.delayed(const Duration(milliseconds: 1200), _checkAll);
+      Future.delayed(const Duration(milliseconds: 2000), _checkAll);
     }
   }
 
@@ -516,11 +528,13 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     final a = await Permission.notification.isGranted;
     final b = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
     if (!mounted) return;
-    setState(() {
-      _notifOk = n;
-      _alertOk = a;
-      _batteryOk = b;
-    });
+    if (n != _notifOk || a != _alertOk || b != _batteryOk) {
+      setState(() {
+        _notifOk = n;
+        _alertOk = a;
+        _batteryOk = b;
+      });
+    }
   }
 
   void _promptGuideAndOpen(String messageKey, String methodToInvoke) {
