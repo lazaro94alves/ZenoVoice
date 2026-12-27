@@ -34,7 +34,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var lastCallDedupTime = 0L
     private val senderLastMsgSpokenTime = ConcurrentHashMap<String, Long>()
     private val pendingMsgRunnables = ConcurrentHashMap<String, Runnable>()
-    private val spokenOrIgnoredSignatures = ConcurrentHashMap.newKeySet<String>()
+    private val spokenMessageTimestamps = ConcurrentHashMap.newKeySet<String>()
     private val recentlyCanceledKeys = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -132,15 +132,15 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private fun snapshotCurrentNotifications() {
         try {
             activeNotifications?.forEach { sbn ->
+                val w = sbn.notification?.`when` ?: 0L
+                spokenMessageTimestamps.add("${sbn.key}|$w")
                 val extras = sbn.notification?.extras ?: return@forEach
-                val t = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
-                val m = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
-                if (t.isNotEmpty() || m.isNotEmpty()) {
-                    spokenOrIgnoredSignatures.add("${sbn.key}|$t|$m")
-                }
                 extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
                     val ls = line?.toString()?.trim() ?: ""
-                    if (ls.isNotEmpty()) spokenOrIgnoredSignatures.add("LINE|$ls")
+                    if (ls.contains(":")) {
+                        val sender = ls.substring(0, ls.indexOf(":")).trim()
+                        if (sender.isNotEmpty()) spokenMessageTimestamps.add("LINE|$sender|$w")
+                    }
                 }
             }
         } catch (_: Exception) {}
@@ -236,6 +236,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         recentlyCanceledKeys.entries.removeIf { (now - it.value) > 10000L }
         if (now > expiryMillis || isPaused) return
 
+        val notifWhen = sbn.notification.`when`
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
@@ -271,10 +272,10 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                 val lineIsVoice = !lineIsVideo && (lowerLineMsg.contains("chamada") || lowerLineMsg.contains("ligação") ||
                     lowerLineMsg.contains("voice call") || lowerLineMsg.contains("missed call") || lowerLineMsg.contains("llamada"))
                 val lineIsCall = lineIsVoice || lineIsVideo
-                val lineSig = "LINE|$lastLineRaw"
+                val lineTimeSig = "LINE|$lineSender|$notifWhen"
                 if (!lineSender.contains("@") && lineSender.isNotEmpty() && lineMsg.isNotEmpty()) {
-                    if (lineIsCall || !spokenOrIgnoredSignatures.contains(lineSig)) {
-                        if (!lineIsCall) spokenOrIgnoredSignatures.add(lineSig)
+                    if (lineIsCall || !spokenMessageTimestamps.contains(lineTimeSig)) {
+                        if (!lineIsCall && notifWhen > 0L) spokenMessageTimestamps.add(lineTimeSig)
                         handlePrivateAlert(sbn, lineSender, lineMsg, lineIsVoice, lineIsVideo, prefs, now)
                     }
                 }
@@ -302,11 +303,10 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             lowerText == "perdida" || lowerText == "missed")
         val isAnyCall = isVoiceCall || isVideoCall
 
+        val timeSig = "${sbn.key}|$notifWhen"
         if (!isAnyCall) {
-            val notifWhen = sbn.notification.`when`
             if (notifWhen > 0L && activatedAt > 0L && notifWhen < (activatedAt - 2500L)) return
-            val sig = "${sbn.key}|$title|$text"
-            if (spokenOrIgnoredSignatures.contains(sig)) return
+            if (notifWhen > 0L && spokenMessageTimestamps.contains(timeSig)) return
         }
 
         if (lowerTitle == "você" || lowerTitle == "you" || lowerTitle == "tú") return
@@ -323,7 +323,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val isGroup = title.contains(":") || extras.getBoolean("android.isGroupConversation", false)
         if (isGroup) return
 
-        if (!isAnyCall) spokenOrIgnoredSignatures.add("${sbn.key}|$title|$text")
+        if (!isAnyCall && notifWhen > 0L) spokenMessageTimestamps.add(timeSig)
         handlePrivateAlert(sbn, title, text, isVoiceCall, isVideoCall, prefs, now)
     }
     private fun handlePrivateAlert(
@@ -354,7 +354,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             mainHandler.postDelayed({ waitForRingtoneAndSpeak(spokenText) }, 1400L)
         } else {
             val lastMsgTime = senderLastMsgSpokenTime[senderKey] ?: 0L
-            if ((now - lastMsgTime) < 15000L) return
+            if ((now - lastMsgTime) < 10000L) return
             val notifKey = sbn.key
             val r = Runnable {
                 pendingMsgRunnables.remove(senderKey)
