@@ -27,11 +27,22 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
     private var previewTts: TextToSpeech? = null
     private var previewReady = false
     private var volumeObserver: ContentObserver? = null
+    private var openRenewalPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openRenewalPending = intent?.getBooleanExtra("open_renewal", false) == true
         previewTts = TextToSpeech(this, this)
         registerVolumeObserver()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra("open_renewal", false)) {
+            openRenewalPending = true
+            methodChannel?.invokeMethod("onOpenRenewalRequested", true)
+        }
     }
 
     private fun registerVolumeObserver() {
@@ -85,6 +96,11 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         methodChannel?.setMethodCallHandler { call, result ->
             val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
             when (call.method) {
+                "consumeOpenRenewal" -> {
+                    val v = openRenewalPending
+                    openRenewalPending = false
+                    result.success(v)
+                }
                 "isNotificationServiceEnabled" -> result.success(isNotificationListenerEnabled())
                 "openNotificationListenerSettings" -> {
                     prefs.edit().putBoolean("waiting_notif_return", true).apply()
