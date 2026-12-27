@@ -5,6 +5,8 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+final ValueNotifier<bool> notifGrantedNotifier = ValueNotifier<bool>(false);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await MobileAds.instance.initialize();
@@ -33,6 +35,8 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onOpenRenewalRequested') {
         await _navigateToRenewalDirect();
+      } else if (call.method == 'onNotificationAccessGranted') {
+        notifGrantedNotifier.value = true;
       }
     });
   }
@@ -168,8 +172,7 @@ class AppStrings {
       'remaining': 'Remaining Time',
       'pause_temp': 'Disable Temporarily',
       'resume_temp': 'Re-enable Notification Reading',
-      'turn_off': 'Turn Off',
-      'restart': 'Restart',
+      'turn_off': 'Turn Off AlertVoice',
       'expired_title': 'AlertVoice Paused • Time Expired',
       'expired_body': 'Your voice reader timer has ended. Tap to reactivate for 1, 3, or 7 days.',
       'ad_loading': 'Loading rewarded ad, please wait...',
@@ -206,8 +209,7 @@ class AppStrings {
       'remaining': 'Tempo Restante',
       'pause_temp': 'Desativar Temporariamente',
       'resume_temp': 'Reativar Leitura de Notificação',
-      'turn_off': 'Desligar',
-      'restart': 'Reiniciar',
+      'turn_off': 'Desligar AlertVoice',
       'expired_title': 'AlertVoice Pausado • Tempo Expirado',
       'expired_body': 'Seu tempo de leitura por voz terminou. Toque para reativar por 1, 3 ou 7 dias.',
       'ad_loading': 'Carregando anúncio premiado, aguarde...',
@@ -244,8 +246,7 @@ class AppStrings {
       'remaining': 'Tiempo Restante',
       'pause_temp': 'Desactivar Temporalmente',
       'resume_temp': 'Reactivar Lectura de Notificación',
-      'turn_off': 'Apagar',
-      'restart': 'Reiniciar',
+      'turn_off': 'Apagar AlertVoice',
       'expired_title': 'AlertVoice Pausado • Tiempo Expirado',
       'expired_body': 'Tu tiempo de lectura por voz terminó. Toca para reactivar por 1, 3 o 7 días.',
       'ad_loading': 'Cargando anuncio premiado, espera...',
@@ -457,7 +458,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     );
   }
 }
-
 class PermissionsScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
@@ -486,21 +486,28 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    notifGrantedNotifier.addListener(_onInstantNotifGrant);
     _checkAll();
   }
 
   @override
   void dispose() {
+    notifGrantedNotifier.removeListener(_onInstantNotifGrant);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onInstantNotifGrant() {
+    if (notifGrantedNotifier.value && mounted) {
+      setState(() => _notifOk = true);
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkAll();
-      Future.delayed(const Duration(milliseconds: 600), _checkAll);
-      Future.delayed(const Duration(milliseconds: 1200), _checkAll);
+      Future.delayed(const Duration(milliseconds: 500), _checkAll);
     }
   }
 
@@ -1072,13 +1079,6 @@ class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
                     style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(50)),
                     icon: const Icon(Icons.power_settings_new),
                     label: Text(AppStrings.t(widget.lang, 'turn_off'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                    onPressed: () => _stopAndGoHome(expired: false),
-                  ),
-                  const SizedBox(height: 10),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(50)),
-                    icon: const Icon(Icons.refresh),
-                    label: Text(AppStrings.t(widget.lang, 'restart'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
                     onPressed: () => _stopAndGoHome(expired: false),
                   ),
                 ],
