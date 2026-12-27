@@ -19,25 +19,60 @@ class AlertVoiceApp extends StatefulWidget {
 
 class _AlertVoiceAppState extends State<AlertVoiceApp> {
   static const _channel = MethodChannel('com.lazaro.zenovoice/native');
+  final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   String _lang = 'en';
   bool _isDark = true;
   int _initialExpiry = 0;
+  bool _openRenewalDirect = false;
   bool _loaded = false;
 
   @override
   void initState() {
     super.initState();
     _loadPrefs();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onOpenRenewalRequested') {
+        await _navigateToRenewalDirect();
+      }
+    });
+  }
+
+  Future<void> _navigateToRenewalDirect() async {
+    final notifOk = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
+    final alertOk = await Permission.notification.isGranted;
+    final batteryOk = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
+    if (notifOk && alertOk && batteryOk) {
+      _navKey.currentState?.pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => PlanActivationScreen(
+            lang: _lang,
+            isDark: _isDark,
+            onLangChanged: _setLang,
+            onToggleTheme: _toggleTheme,
+          ),
+        ),
+        (_) => false,
+      );
+    }
   }
 
   Future<void> _loadPrefs() async {
     final prefs = await SharedPreferences.getInstance();
     final expiry = await _channel.invokeMethod<int>('getTimerState') ?? 0;
+    final wantsRenewal = await _channel.invokeMethod<bool>('consumeOpenRenewal') ?? false;
+    bool canOpenRenewal = false;
+    if (wantsRenewal) {
+      final notifOk = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
+      final alertOk = await Permission.notification.isGranted;
+      final batteryOk = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
+      canOpenRenewal = notifOk && alertOk && batteryOk;
+    }
     await _channel.invokeMethod('setMediaVolume', {'level': 1.0});
     setState(() {
       _lang = prefs.getString('app_lang') ?? 'en';
       _isDark = prefs.getBool('is_dark') ?? true;
       _initialExpiry = expiry;
+      _openRenewalDirect = canOpenRenewal;
       _loaded = true;
     });
   }
@@ -59,7 +94,33 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
   Widget build(BuildContext context) {
     if (!_loaded) return const SizedBox.shrink();
     final isAlreadyActive = _initialExpiry > DateTime.now().millisecondsSinceEpoch;
+    Widget homeScreen;
+    if (isAlreadyActive) {
+      homeScreen = ActiveCountdownScreen(
+        lang: _lang,
+        isDark: _isDark,
+        initialExpiry: _initialExpiry,
+        onLangChanged: _setLang,
+        onToggleTheme: _toggleTheme,
+      );
+    } else if (_openRenewalDirect) {
+      homeScreen = PlanActivationScreen(
+        lang: _lang,
+        isDark: _isDark,
+        onLangChanged: _setLang,
+        onToggleTheme: _toggleTheme,
+      );
+    } else {
+      homeScreen = WelcomeScreen(
+        lang: _lang,
+        isDark: _isDark,
+        onLangChanged: _setLang,
+        onToggleTheme: _toggleTheme,
+      );
+    }
+
     return MaterialApp(
+      navigatorKey: _navKey,
       debugShowCheckedModeBanner: false,
       title: 'AlertVoice',
       theme: ThemeData(
@@ -71,20 +132,7 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
         ),
         useMaterial3: true,
       ),
-      home: isAlreadyActive
-          ? ActiveCountdownScreen(
-              lang: _lang,
-              isDark: _isDark,
-              initialExpiry: _initialExpiry,
-              onLangChanged: _setLang,
-              onToggleTheme: _toggleTheme,
-            )
-          : WelcomeScreen(
-              lang: _lang,
-              isDark: _isDark,
-              onLangChanged: _setLang,
-              onToggleTheme: _toggleTheme,
-            ),
+      home: homeScreen,
     );
   }
 }
@@ -572,6 +620,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
     );
   }
 }
+
 class PlanActivationScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
@@ -832,6 +881,7 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     );
   }
 }
+
 class ActiveCountdownScreen extends StatefulWidget {
   final String lang;
   final bool isDark;
