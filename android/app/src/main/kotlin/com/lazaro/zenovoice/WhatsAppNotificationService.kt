@@ -63,6 +63,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             prefs.edit().putBoolean("waiting_notif_return", false).apply()
             try {
                 val backIntent = Intent(this, MainActivity::class.java).apply {
+                    putExtra("notif_granted_now", true)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 }
                 startActivity(backIntent)
@@ -193,12 +194,13 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
             tts?.setAudioAttributes(attrs)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                tts?.playSilentUtterance(10L, TextToSpeech.QUEUE_FLUSH, "warmup_svc")
+            val zeroParams = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.0f)
             }
+            tts?.speak(" ", TextToSpeech.QUEUE_FLUSH, zeroParams, "warmup_svc")
         } catch (_: Exception) {}
     }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "ACTION_START_FOREGROUND" -> {
@@ -352,7 +354,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             mainHandler.postDelayed({ waitForRingtoneAndSpeak(spokenText) }, 1400L)
         } else {
             val lastMsgTime = senderLastMsgSpokenTime[senderKey] ?: 0L
-            if ((now - lastMsgTime) < 30000L) return
+            if ((now - lastMsgTime) < 15000L) return
             val notifKey = sbn.key
             val r = Runnable {
                 pendingMsgRunnables.remove(senderKey)
@@ -507,4 +509,3 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         super.onDestroy()
     }
 }
-
