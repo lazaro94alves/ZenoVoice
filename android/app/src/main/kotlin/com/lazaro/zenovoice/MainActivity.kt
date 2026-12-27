@@ -43,6 +43,9 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             openRenewalPending = true
             methodChannel?.invokeMethod("onOpenRenewalRequested", true)
         }
+        if (intent.getBooleanExtra("notif_granted_now", false)) {
+            methodChannel?.invokeMethod("onNotificationAccessGranted", true)
+        }
     }
 
     private fun registerVolumeObserver() {
@@ -84,9 +87,11 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
             previewTts?.setAudioAttributes(attrs)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                previewTts?.playSilentUtterance(10L, TextToSpeech.QUEUE_FLUSH, "warmup")
+            val zeroParams = Bundle().apply {
+                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 0.0f)
             }
+            previewTts?.speak(" ", TextToSpeech.QUEUE_FLUSH, zeroParams, "warmup_real")
         } catch (_: Exception) {}
     }
 
