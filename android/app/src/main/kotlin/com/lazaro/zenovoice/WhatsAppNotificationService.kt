@@ -233,15 +233,15 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         recentlyCanceledKeys.entries.removeIf { (now - it.value) > 10000L }
         if (now > expiryMillis || isPaused) return
 
-        val notifWhen = sbn.notification.`when`
-        if (notifWhen > 0L && activatedAt > 0L && notifWhen < (activatedAt - 2500L)) return
-
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
+        val lastLineText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.lastOrNull()?.toString()?.trim()?.lowercase() ?: ""
         val lowerTitle = title.lowercase()
+        val lowerText = text.lowercase()
 
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 ||
             lowerTitle == "whatsapp" || lowerTitle == "whatsapp business") {
@@ -255,10 +255,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                     val lineMsg = lastLine.substring(colonIdx + 1).trim()
                     if (!lineSender.contains("@") && lineSender.isNotEmpty() && lineMsg.isNotEmpty()) {
                         spokenOrIgnoredSignatures.add(lineSig)
-                        handlePrivateAlert(
-                            sbn, lineSender, lineMsg, subText, bigText,
-                            false, false, prefs, now
-                        )
+                        handlePrivateAlert(sbn, lineSender, lineMsg, false, false, prefs, now)
                     }
                 }
             }
@@ -266,12 +263,33 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         }
 
         if (title.isEmpty() || text.isEmpty()) return
-        val sig = "${sbn.key}|$title|$text"
-        if (spokenOrIgnoredSignatures.contains(sig)) return
 
-        val lowerText = text.lowercase()
+        val actionsText = sbn.notification.actions?.mapNotNull { it.title?.toString()?.lowercase() }?.joinToString(" ") ?: ""
+        val keyAndTag = "${sbn.key} ${sbn.tag ?: ""}".lowercase()
+        val latestFocus = if (lastLineText.isNotEmpty()) "$lowerTitle $lastLineText $actionsText $keyAndTag"
+        else "$lowerTitle $lowerText ${subText.lowercase()} ${bigText.lowercase()} $actionsText $keyAndTag"
+
+        val hasCallAction = actionsText.contains("recusar") || actionsText.contains("atender") ||
+            actionsText.contains("retornar") || actionsText.contains("decline") ||
+            actionsText.contains("answer") || actionsText.contains("call back") ||
+            actionsText.contains("rechazar") || actionsText.contains("contestar") ||
+            actionsText.contains("devolver")
+        val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL || keyAndTag.contains("call")
+        val isVideoCall = latestFocus.contains("vídeo") || latestFocus.contains("video") || latestFocus.contains("videollamada")
+        val isVoiceCall = !isVideoCall && (isCallCategory || hasCallAction || latestFocus.contains("chamada") ||
+            latestFocus.contains("voice call") || latestFocus.contains("missed call") ||
+            latestFocus.contains("llamada") || latestFocus.contains("ligação") ||
+            lowerText == "perdida" || lowerText == "missed")
+        val isAnyCall = isVoiceCall || isVideoCall
+
+        if (!isAnyCall) {
+            val notifWhen = sbn.notification.`when`
+            if (notifWhen > 0L && activatedAt > 0L && notifWhen < (activatedAt - 2500L)) return
+            val sig = "${sbn.key}|$title|$text"
+            if (spokenOrIgnoredSignatures.contains(sig)) return
+        }
+
         if (lowerTitle == "você" || lowerTitle == "you" || lowerTitle == "tú") return
-
         if (lowerText.contains("procurando novas mensagens") || lowerText.contains("checking for new messages") ||
             lowerText.contains("buscando mensajes") || lowerText.contains("whatsapp web") ||
             lowerText.contains("criptografia") || lowerText.contains("encrypted") ||
@@ -285,29 +303,11 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val isGroup = title.contains(":") || extras.getBoolean("android.isGroupConversation", false)
         if (isGroup) return
 
-        val actionsText = sbn.notification.actions?.mapNotNull { it.title?.toString()?.lowercase() }?.joinToString(" ") ?: ""
-        val keyAndTag = "${sbn.key} ${sbn.tag ?: ""}".lowercase()
-        val combined = "$lowerTitle $lowerText ${subText.lowercase()} ${bigText.lowercase()} $actionsText $keyAndTag"
-
-        val hasCallAction = actionsText.contains("recusar") || actionsText.contains("atender") ||
-            actionsText.contains("retornar") || actionsText.contains("decline") ||
-            actionsText.contains("answer") || actionsText.contains("call back") ||
-            actionsText.contains("rechazar") || actionsText.contains("contestar") ||
-            actionsText.contains("devolver")
-        val isCallCategory = sbn.notification.category == Notification.CATEGORY_CALL || keyAndTag.contains("call")
-        val isVideoCall = combined.contains("vídeo") || combined.contains("video") || combined.contains("videollamada")
-        val isVoiceCall = !isVideoCall && (isCallCategory || hasCallAction || combined.contains("chamada") ||
-            combined.contains("voice call") || combined.contains("missed call") ||
-            combined.contains("llamada") || combined.contains("ligação") ||
-            lowerText == "perdida" || lowerText == "missed")
-
-        spokenOrIgnoredSignatures.add(sig)
-        handlePrivateAlert(sbn, title, text, subText, bigText, isVoiceCall, isVideoCall, prefs, now)
+        if (!isAnyCall) spokenOrIgnoredSignatures.add("${sbn.key}|$title|$text")
+        handlePrivateAlert(sbn, title, text, isVoiceCall, isVideoCall, prefs, now)
     }
-
     private fun handlePrivateAlert(
         sbn: StatusBarNotification, title: String, text: String,
-        subText: String, bigText: String,
         isVoiceCall: Boolean, isVideoCall: Boolean,
         prefs: android.content.SharedPreferences, now: Long
     ) {
