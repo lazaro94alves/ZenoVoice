@@ -198,6 +198,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             }
         } catch (_: Exception) {}
     }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "ACTION_START_FOREGROUND" -> {
@@ -238,24 +239,41 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim() ?: ""
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim() ?: ""
-        val lastLineText = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            ?.lastOrNull()?.toString()?.trim()?.lowercase() ?: ""
+        val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        val lastLineRaw = lines?.lastOrNull()?.toString()?.trim() ?: ""
+        val lastLineText = lastLineRaw.lowercase()
         val lowerTitle = title.lowercase()
         val lowerText = text.lowercase()
 
+        val isGroupedCallHeader = lowerTitle.startsWith("ligações perdidas") ||
+            lowerTitle.startsWith("missed calls") || lowerTitle.startsWith("llamadas perdidas") ||
+            lowerTitle.startsWith("chamadas perdidas")
+
+        if (isGroupedCallHeader) {
+            val latestCaller = text.split(",").firstOrNull()?.trim() ?: ""
+            if (latestCaller.isNotEmpty()) {
+                val isVid = lastLineText.contains("vídeo") || lastLineText.contains("video") || lastLineText.contains("videollamada")
+                handlePrivateAlert(sbn, latestCaller, title, !isVid, isVid, prefs, now)
+            }
+            return
+        }
+
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 ||
             lowerTitle == "whatsapp" || lowerTitle == "whatsapp business") {
-            val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            if (lines != null && lines.isNotEmpty()) {
-                val lastLine = lines.last().toString().trim()
-                val lineSig = "LINE|$lastLine"
-                if (lastLine.isNotEmpty() && !spokenOrIgnoredSignatures.contains(lineSig) && lastLine.contains(":")) {
-                    val colonIdx = lastLine.indexOf(":")
-                    val lineSender = lastLine.substring(0, colonIdx).trim()
-                    val lineMsg = lastLine.substring(colonIdx + 1).trim()
-                    if (!lineSender.contains("@") && lineSender.isNotEmpty() && lineMsg.isNotEmpty()) {
-                        spokenOrIgnoredSignatures.add(lineSig)
-                        handlePrivateAlert(sbn, lineSender, lineMsg, false, false, prefs, now)
+            if (lastLineRaw.isNotEmpty() && lastLineRaw.contains(":")) {
+                val colonIdx = lastLineRaw.indexOf(":")
+                val lineSender = lastLineRaw.substring(0, colonIdx).trim()
+                val lineMsg = lastLineRaw.substring(colonIdx + 1).trim()
+                val lowerLineMsg = lineMsg.lowercase()
+                val lineIsVideo = lowerLineMsg.contains("vídeo") || lowerLineMsg.contains("video") || lowerLineMsg.contains("videollamada")
+                val lineIsVoice = !lineIsVideo && (lowerLineMsg.contains("chamada") || lowerLineMsg.contains("ligação") ||
+                    lowerLineMsg.contains("voice call") || lowerLineMsg.contains("missed call") || lowerLineMsg.contains("llamada"))
+                val lineIsCall = lineIsVoice || lineIsVideo
+                val lineSig = "LINE|$lastLineRaw"
+                if (!lineSender.contains("@") && lineSender.isNotEmpty() && lineMsg.isNotEmpty()) {
+                    if (lineIsCall || !spokenOrIgnoredSignatures.contains(lineSig)) {
+                        if (!lineIsCall) spokenOrIgnoredSignatures.add(lineSig)
+                        handlePrivateAlert(sbn, lineSender, lineMsg, lineIsVoice, lineIsVideo, prefs, now)
                     }
                 }
             }
@@ -489,3 +507,4 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         super.onDestroy()
     }
 }
+
