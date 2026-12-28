@@ -29,7 +29,6 @@ jobs:
         run: |
           flutter create . --org com.lazaro --project-name zenovoice --platforms android
           flutter pub get
-          echo "android.newDsl=false" >> android/gradle.properties
 
           mkdir -p android/app/src/main/res/mipmap-mdpi
           mkdir -p android/app/src/main/res/mipmap-hdpi
@@ -107,26 +106,15 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
-            python3 -c '
-          import os
-          p = "android/app/build.gradle.kts"
-          s = open(p).read()
-          alias = os.environ["KEY_ALIAS"]
-          kpw = os.environ["KEY_PASSWORD"]
-          spw = os.environ["KEYSTORE_PASSWORD"]
-          cfg = f"""    signingConfigs {{
-                  create("release") {{
-                      keyAlias = "{alias}"
-                      keyPassword = "{kpw}"
-                      storeFile = file("upload-keystore.jks")
-                      storePassword = "{spw}"
-                  }}
-              }}
-              buildTypes {{"""
-          s = s.replace("    buildTypes {", cfg, 1)
-          s = s.replace("signingConfig = signingConfigs.getByName(\"debug\")", "signingConfig = signingConfigs.getByName(\"release\")")
-          open(p, "w").write(s)
-          '
+            cat << EOF >> android/app/build.gradle.kts
+
+          android.signingConfigs.named("debug") {
+              keyAlias = "$KEY_ALIAS"
+              keyPassword = "$KEY_PASSWORD"
+              storeFile = file("upload-keystore.jks")
+              storePassword = "$KEYSTORE_PASSWORD"
+          }
+          EOF
           fi
 
       - name: Build Signed App Bundle (AAB) and APK
