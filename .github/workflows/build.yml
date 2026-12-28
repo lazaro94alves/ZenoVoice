@@ -63,19 +63,22 @@ jobs:
           EOF
 
           python3 -c '
+          import textwrap
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()
           s = s.replace("android:label=\"zenovoice\"", "android:label=\"AlertVoice\"")
           s = s.replace("<application", "<application android:allowBackup=\"false\" android:dataExtractionRules=\"@xml/data_extraction_rules\" android:fullBackupContent=\"@xml/backup_rules\"")
-          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+          perms = textwrap.dedent("""\
+              <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
               <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-          """
+          """)
           s = s.replace("<application", perms + "<application")
-          comp = """        <meta-data
+          comp = textwrap.dedent("""\
+                  <meta-data
                       android:name="com.google.android.gms.ads.APPLICATION_ID"
                       android:value="ca-app-pub-1196327630205654~2733022113"/>
                   <receiver android:name=".ExpiryAlarmReceiver" android:exported="false"/>
@@ -92,7 +95,7 @@ jobs:
                           <action android:name="android.service.notification.NotificationListenerService"/>
                       </intent-filter>
                   </service>
-              </application>"""
+              </application>""")
           s = s.replace("</application>", comp)
           open(p, "w").write(s)
           '
@@ -113,18 +116,21 @@ jobs:
           storeFile=upload-keystore.jks
           EOF
             python3 -c '
+          import textwrap
           p = "android/app/build.gradle.kts"
           s = open(p).read()
-          sign = """import java.util.Properties
+          sign = textwrap.dedent("""\
+          import java.util.Properties
           import java.io.FileInputStream
           val keystoreProperties = Properties()
           val keystorePropertiesFile = rootProject.file("key.properties")
           if (keystorePropertiesFile.exists()) {
               keystoreProperties.load(FileInputStream(keystorePropertiesFile))
           }
-          """
+          """)
           s = sign + s
-          cfg = """    signingConfigs {
+          cfg = textwrap.dedent("""\
+              signingConfigs {
                   create("release") {
                       keyAlias = keystoreProperties.getProperty("keyAlias")
                       keyPassword = keystoreProperties.getProperty("keyPassword")
@@ -132,7 +138,7 @@ jobs:
                       storePassword = keystoreProperties.getProperty("storePassword")
                   }
               }
-              buildTypes {"""
+              buildTypes {""")
           s = s.replace("    buildTypes {", cfg)
           s = s.replace("signingConfig = signingConfigs.getByName(\"debug\")", "signingConfig = signingConfigs.getByName(\"release\")")
           open(p, "w").write(s)
