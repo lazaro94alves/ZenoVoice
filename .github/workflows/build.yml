@@ -28,41 +28,8 @@ jobs:
       - name: Configure Android Project, Icons, Permissions & AdMob
         run: |
           flutter create . --org com.lazaro --project-name zenovoice --platforms android
+          flutter pub add google_mobile_ads:^6.0.0
           flutter pub get
-
-          cat << 'EOF' > android/gradle/wrapper/gradle-wrapper.properties
-          distributionBase=GRADLE_USER_HOME
-          distributionPath=wrapper/dists
-          zipStoreBase=GRADLE_USER_HOME
-          zipStorePath=wrapper/dists
-          distributionUrl=https\://services.gradle.org/distributions/gradle-8.9-bin.zip
-          EOF
-
-          cat << 'EOF' > android/settings.gradle.kts
-          pluginManagement {
-              val flutterSdkPath = run {
-                  val properties = java.util.Properties()
-                  file("local.properties").inputStream().use { properties.load(it) }
-                  val flutterSdkPath = properties.getProperty("flutter.sdk")
-                  require(flutterSdkPath != null) { "flutter.sdk not set in local.properties" }
-                  flutterSdkPath
-              }
-              includeBuild("$flutterSdkPath/packages/flutter_tools/gradle")
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-
-          plugins {
-              id("dev.flutter.flutter-plugin-loader") version "1.0.0"
-              id("com.android.application") version "8.6.0" apply false
-              id("org.jetbrains.kotlin.android") version "2.0.21" apply false
-          }
-
-          include(":app")
-          EOF
 
           mkdir -p android/app/src/main/res/mipmap-mdpi
           mkdir -p android/app/src/main/res/mipmap-hdpi
@@ -147,7 +114,7 @@ jobs:
               id("dev.flutter.flutter-gradle-plugin")
           }
 
-          android {
+          extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
               namespace = "com.lazaro.zenovoice"
               compileSdk = flutter.compileSdkVersion
               ndkVersion = flutter.ndkVersion
@@ -155,10 +122,6 @@ jobs:
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = "17"
               }
 
               defaultConfig {
@@ -179,9 +142,15 @@ jobs:
               }
 
               buildTypes {
-                  release {
+                  getByName("release") {
                       signingConfig = signingConfigs.getByName("release")
                   }
+              }
+          }
+
+          kotlin {
+              compilerOptions {
+                  jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
               }
           }
 
