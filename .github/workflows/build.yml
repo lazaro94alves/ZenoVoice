@@ -116,7 +116,7 @@ jobs:
 
           extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
               namespace = "com.lazaro.zenovoice"
-              compileSdk = flutter.compileSdkVersion
+              compileSdk = 37
               ndkVersion = flutter.ndkVersion
 
               compileOptions {
@@ -127,7 +127,7 @@ jobs:
               defaultConfig {
                   applicationId = "com.lazaro.zenovoice"
                   minSdk = flutter.minSdkVersion
-                  targetSdk = flutter.targetSdkVersion
+                  targetSdk = 35
                   versionCode = flutter.versionCode
                   versionName = flutter.versionName
               }
