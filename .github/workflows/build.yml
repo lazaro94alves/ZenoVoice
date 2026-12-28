@@ -29,6 +29,8 @@ jobs:
         run: |
           flutter create . --org com.lazaro --project-name zenovoice --platforms android
           flutter pub get
+          sed -i '/android.newDsl/d' android/gradle.properties
+          echo "android.newDsl=false" >> android/gradle.properties
 
           mkdir -p android/app/src/main/res/mipmap-mdpi
           mkdir -p android/app/src/main/res/mipmap-hdpi
@@ -108,11 +110,13 @@ jobs:
             echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
             cat << EOF >> android/app/build.gradle.kts
 
-          android.signingConfigs.named("debug") {
-              keyAlias = "$KEY_ALIAS"
-              keyPassword = "$KEY_PASSWORD"
-              storeFile = file("upload-keystore.jks")
-              storePassword = "$KEYSTORE_PASSWORD"
+          extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
+              signingConfigs.named("debug") {
+                  keyAlias = "$KEY_ALIAS"
+                  keyPassword = "$KEY_PASSWORD"
+                  storeFile = file("upload-keystore.jks")
+                  storePassword = "$KEYSTORE_PASSWORD"
+              }
           }
           EOF
           fi
