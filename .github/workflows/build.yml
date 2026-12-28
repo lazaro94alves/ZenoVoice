@@ -30,6 +30,11 @@ jobs:
           flutter create . --org com.lazaro --project-name zenovoice --platforms android
           flutter pub get
 
+          sed -i 's|gradle-[0-9.]*-all.zip|gradle-8.7-all.zip|g' android/gradle/wrapper/gradle-wrapper.properties
+          sed -i 's|gradle-[0-9.]*-bin.zip|gradle-8.7-bin.zip|g' android/gradle/wrapper/gradle-wrapper.properties
+          sed -i 's|com.android.application" version "[0-9.]*"|com.android.application" version "8.3.2"|g' android/settings.gradle.kts
+          sed -i 's|org.jetbrains.kotlin.android" version "[0-9.]*"|org.jetbrains.kotlin.android" version "1.9.24"|g' android/settings.gradle.kts
+
           mkdir -p android/app/src/main/res/mipmap-mdpi
           mkdir -p android/app/src/main/res/mipmap-hdpi
           mkdir -p android/app/src/main/res/mipmap-xhdpi
@@ -113,7 +118,7 @@ jobs:
               id("dev.flutter.flutter-gradle-plugin")
           }
 
-          extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
+          android {
               namespace = "com.lazaro.zenovoice"
               compileSdk = flutter.compileSdkVersion
               ndkVersion = flutter.ndkVersion
@@ -121,6 +126,10 @@ jobs:
               compileOptions {
                   sourceCompatibility = JavaVersion.VERSION_17
                   targetCompatibility = JavaVersion.VERSION_17
+              }
+
+              kotlinOptions {
+                  jvmTarget = "17"
               }
 
               defaultConfig {
@@ -141,15 +150,9 @@ jobs:
               }
 
               buildTypes {
-                  getByName("release") {
+                  release {
                       signingConfig = signingConfigs.getByName("release")
                   }
-              }
-          }
-
-          kotlin {
-              compilerOptions {
-                  jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
               }
           }
 
