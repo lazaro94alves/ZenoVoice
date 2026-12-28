@@ -34,7 +34,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var lastCallDedupKey = ""
     private var lastCallDedupTime = 0L
     private val senderLastMsgSpokenTime = ConcurrentHashMap<String, Long>()
-    private val senderLastPostTime = ConcurrentHashMap<String, Long>()
+    private val senderLastState = ConcurrentHashMap<String, String>()
     private val pendingMsgRunnables = ConcurrentHashMap<String, Runnable>()
     private val recentlyCanceledKeys = ConcurrentHashMap<String, Long>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -90,7 +90,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             } catch (_: Exception) {}
         }
     }
-
     private fun promoteToForeground() {
         try {
             val channelId = "alertvoice_fgs_channel"
@@ -140,17 +139,13 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             activeNotifications?.forEach { sbn ->
                 val extras = sbn.notification?.extras ?: return@forEach
                 val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
+                val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
+                val lastLine = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                    ?.lastOrNull()?.toString()?.trim() ?: ""
+                val w = sbn.notification.`when`
                 if (title.isNotEmpty()) {
                     val key = if (isUnknownPhoneNumber(title)) "UNKNOWN" else sanitizeContactName(title).lowercase()
-                    if (key.isNotEmpty()) senderLastPostTime[key] = sbn.postTime
-                }
-                extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.forEach { line ->
-                    val ls = line?.toString()?.trim() ?: ""
-                    if (ls.contains(":")) {
-                        val sender = ls.substring(0, ls.indexOf(":")).trim()
-                        val key = if (isUnknownPhoneNumber(sender)) "UNKNOWN" else sanitizeContactName(sender).lowercase()
-                        if (key.isNotEmpty()) senderLastPostTime[key] = sbn.postTime
-                    }
+                    if (key.isNotEmpty()) senderLastState[key] = "$w|$text|$lastLine"
                 }
             }
         } catch (_: Exception) {}
@@ -217,7 +212,6 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             tts?.speak(" ", TextToSpeech.QUEUE_FLUSH, zeroParams, "warmup_svc")
         } catch (_: Exception) {}
     }
-
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "ACTION_START_FOREGROUND" -> {
@@ -254,6 +248,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (now > expiryMillis || isPaused) return
 
         val postTime = sbn.postTime
+        val notifWhen = sbn.notification.`when`
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim() ?: ""
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim() ?: ""
@@ -271,25 +266,13 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             val latestCaller = text.split(",").firstOrNull()?.trim() ?: ""
             if (latestCaller.isNotEmpty()) {
                 val isVid = lastLineText.contains("vídeo") || lastLineText.contains("video") || lastLineText.contains("videollamada")
-                handlePrivateAlert(sbn, latestCaller, title, !isVid, isVid, postTime, prefs, now)
+                handlePrivateAlert(sbn, latestCaller, title, !isVid, isVid, "$notifWhen|$text|$lastLineRaw", prefs, now)
             }
             return
         }
 
         if (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 ||
             lowerTitle == "whatsapp" || lowerTitle == "whatsapp business") {
-            if (lastLineRaw.isNotEmpty() && lastLineRaw.contains(":")) {
-                val colonIdx = lastLineRaw.indexOf(":")
-                val lineSender = lastLineRaw.substring(0, colonIdx).trim()
-                val lineMsg = lastLineRaw.substring(colonIdx + 1).trim()
-                val lowerLineMsg = lineMsg.lowercase()
-                val lineIsVideo = lowerLineMsg.contains("vídeo") || lowerLineMsg.contains("video") || lowerLineMsg.contains("videollamada")
-                val lineIsVoice = !lineIsVideo && (lowerLineMsg.contains("chamada") || lowerLineMsg.contains("ligação") ||
-                    lowerLineMsg.contains("voice call") || lowerLineMsg.contains("missed call") || lowerLineMsg.contains("llamada"))
-                if (!lineSender.contains("@") && lineSender.isNotEmpty() && lineMsg.isNotEmpty()) {
-                    handlePrivateAlert(sbn, lineSender, lineMsg, lineIsVoice, lineIsVideo, postTime, prefs, now)
-                }
-            }
             return
         }
 
@@ -329,12 +312,12 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         val isGroup = title.contains(":") || extras.getBoolean("android.isGroupConversation", false)
         if (isGroup) return
 
-        handlePrivateAlert(sbn, title, text, isVoiceCall, isVideoCall, postTime, prefs, now)
+        handlePrivateAlert(sbn, title, text, isVoiceCall, isVideoCall, "$notifWhen|$text|$lastLineRaw", prefs, now)
     }
 
     private fun handlePrivateAlert(
         sbn: StatusBarNotification, title: String, text: String,
-        isVoiceCall: Boolean, isVideoCall: Boolean, postTime: Long,
+        isVoiceCall: Boolean, isVideoCall: Boolean, stateFingerprint: String,
         prefs: android.content.SharedPreferences, now: Long
     ) {
         val lowerTitle = title.lowercase()
@@ -353,16 +336,16 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
         if (isVoiceCall || isVideoCall) {
             pendingMsgRunnables.remove(senderKey)?.let { mainHandler.removeCallbacks(it) }
-            if (postTime > 0L) senderLastPostTime[senderKey] = postTime
+            senderLastState[senderKey] = stateFingerprint
             val callDedup = "$senderKey|${if (isVideoCall) "VID" else "CALL"}"
             if (callDedup == lastCallDedupKey && (now - lastCallDedupTime) < 2200L) return
             lastCallDedupKey = callDedup
             lastCallDedupTime = now
             mainHandler.postDelayed({ waitForRingtoneAndSpeak(spokenText) }, 1400L)
         } else {
-            val prevPostTime = senderLastPostTime[senderKey] ?: 0L
-            if (postTime > 0L && postTime <= prevPostTime) return
-            if (postTime > 0L) senderLastPostTime[senderKey] = postTime
+            val prevState = senderLastState[senderKey]
+            if (prevState != null && prevState == stateFingerprint) return
+            senderLastState[senderKey] = stateFingerprint
 
             val lastMsgTime = senderLastMsgSpokenTime[senderKey] ?: 0L
             if ((now - lastMsgTime) < 10000L) return
