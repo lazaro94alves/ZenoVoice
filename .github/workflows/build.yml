@@ -28,7 +28,7 @@ jobs:
       - name: Configure Android Project, Icons, Permissions & AdMob
         run: |
           flutter create . --org com.lazaro --project-name zenovoice --platforms android
-          flutter pub add google_mobile_ads:^6.0.0
+          flutter pub upgrade --major-versions
           flutter pub get
 
           mkdir -p android/app/src/main/res/mipmap-mdpi
