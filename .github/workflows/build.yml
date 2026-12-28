@@ -63,8 +63,8 @@ jobs:
           </full-backup-content>
           EOF
 
-          cat << 'EOF' > android/app/src/main/AndroidManifest.xml
-          <manifest xmlns:android="http://android.com">
+          head -n 1 android/app/src/main/AndroidManifest.xml > android/app/src/main/AndroidManifest.tmp
+          cat << 'EOF' >> android/app/src/main/AndroidManifest.tmp
               <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
@@ -124,6 +124,7 @@ jobs:
               </queries>
           </manifest>
           EOF
+          mv android/app/src/main/AndroidManifest.tmp android/app/src/main/AndroidManifest.xml
 
       - name: Decode Keystore and Configure Release Signing
         env:
