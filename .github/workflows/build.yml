@@ -63,22 +63,19 @@ jobs:
           EOF
 
           python3 -c '
-          import textwrap
           p = "android/app/src/main/AndroidManifest.xml"
           s = open(p).read()
           s = s.replace("android:label=\"zenovoice\"", "android:label=\"AlertVoice\"")
           s = s.replace("<application", "<application android:allowBackup=\"false\" android:dataExtractionRules=\"@xml/data_extraction_rules\" android:fullBackupContent=\"@xml/backup_rules\"")
-          perms = textwrap.dedent("""\
-              <uses-permission android:name="android.permission.INTERNET"/>
+          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
               <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
-          """)
+          """
           s = s.replace("<application", perms + "<application")
-          comp = textwrap.dedent("""\
-                  <meta-data
+          comp = """        <meta-data
                       android:name="com.google.android.gms.ads.APPLICATION_ID"
                       android:value="ca-app-pub-1196327630205654~2733022113"/>
                   <receiver android:name=".ExpiryAlarmReceiver" android:exported="false"/>
@@ -95,7 +92,7 @@ jobs:
                           <action android:name="android.service.notification.NotificationListenerService"/>
                       </intent-filter>
                   </service>
-              </application>""")
+              </application>"""
           s = s.replace("</application>", comp)
           open(p, "w").write(s)
           '
@@ -103,34 +100,35 @@ jobs:
       - name: Decode Keystore and Configure Release Signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
             python3 -c '
-          import textwrap
+          import os
           p = "android/app/build.gradle.kts"
           s = open(p).read()
-          cfg = textwrap.dedent("""\
-              signingConfigs {
-                  create("release") {
-                      keyAlias = System.getenv("KEY_ALIAS")
-                      keyPassword = System.getenv("KEY_PASSWORD")
+          alias = os.environ["KEY_ALIAS"]
+          kpw = os.environ["KEY_PASSWORD"]
+          spw = os.environ["KEYSTORE_PASSWORD"]
+          cfg = f"""    signingConfigs {{
+                  create("release") {{
+                      keyAlias = "{alias}"
+                      keyPassword = "{kpw}"
                       storeFile = file("upload-keystore.jks")
-                      storePassword = System.getenv("KEYSTORE_PASSWORD")
-                  }
-              }
-              buildTypes {""")
-          s = s.replace("    buildTypes {", cfg)
+                      storePassword = "{spw}"
+                  }}
+              }}
+              buildTypes {{"""
+          s = s.replace("    buildTypes {", cfg, 1)
           s = s.replace("signingConfig = signingConfigs.getByName(\"debug\")", "signingConfig = signingConfigs.getByName(\"release\")")
           open(p, "w").write(s)
           '
           fi
 
       - name: Build Signed App Bundle (AAB) and APK
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           flutter build appbundle --release
           flutter build apk --release
