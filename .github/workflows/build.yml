@@ -29,8 +29,6 @@ jobs:
         run: |
           flutter create . --org com.lazaro --project-name zenovoice --platforms android
           flutter pub get
-          sed -i '/android.newDsl/d' android/gradle.properties
-          echo "android.newDsl=false" >> android/gradle.properties
 
           mkdir -p android/app/src/main/res/mipmap-mdpi
           mkdir -p android/app/src/main/res/mipmap-hdpi
@@ -108,15 +106,55 @@ jobs:
         run: |
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
-            cat << EOF >> android/app/build.gradle.kts
+            cat << EOF > android/app/build.gradle.kts
+          plugins {
+              id("com.android.application")
+              id("kotlin-android")
+              id("dev.flutter.flutter-gradle-plugin")
+          }
 
           extensions.configure<com.android.build.api.dsl.ApplicationExtension> {
-              signingConfigs.named("debug") {
-                  keyAlias = "$KEY_ALIAS"
-                  keyPassword = "$KEY_PASSWORD"
-                  storeFile = file("upload-keystore.jks")
-                  storePassword = "$KEYSTORE_PASSWORD"
+              namespace = "com.lazaro.zenovoice"
+              compileSdk = flutter.compileSdkVersion
+              ndkVersion = flutter.ndkVersion
+
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
               }
+
+              defaultConfig {
+                  applicationId = "com.lazaro.zenovoice"
+                  minSdk = flutter.minSdkVersion
+                  targetSdk = flutter.targetSdkVersion
+                  versionCode = flutter.versionCode
+                  versionName = flutter.versionName
+              }
+
+              signingConfigs {
+                  create("release") {
+                      keyAlias = "$KEY_ALIAS"
+                      keyPassword = "$KEY_PASSWORD"
+                      storeFile = file("upload-keystore.jks")
+                      storePassword = "$KEYSTORE_PASSWORD"
+                  }
+              }
+
+              buildTypes {
+                  getByName("release") {
+                      signingConfig = signingConfigs.getByName("release")
+                  }
+              }
+          }
+
+          kotlin {
+              compilerOptions {
+                  jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+              }
+          }
+
+          flutter {
+              source = "../.."
           }
           EOF
           fi
