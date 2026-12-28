@@ -1,114 +1,150 @@
-name: Build AlertVoice AAB and APK
+name: Build AlertVoice Signed AAB and APK
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
 
-      - uses: subosito/flutter-action@v2
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.29.0'
           channel: 'stable'
+          cache: true
 
-      - name: Generate clean Android scaffold and AlertVoice Manifest
+      - name: Configure Android Project, Icons, Permissions & AdMob
         run: |
-          rm -f android/app/src/main/AndroidManifest.xml
-          flutter create --platforms=android --org com.lazaro --project-name zenovoice .
-          cat <<EOF > android/app/proguard-rules.pro
-          -keep class com.lazaro.zenovoice.** { *; }
-          -keepclassmembers class * extends android.service.notification.NotificationListenerService { *; }
-          -keepclassmembers class * extends android.content.BroadcastReceiver { *; }
+          flutter create . --org com.lazaro --project-name zenovoice --platforms android
+          flutter pub get
+
+          mkdir -p android/app/src/main/res/mipmap-mdpi
+          mkdir -p android/app/src/main/res/mipmap-hdpi
+          mkdir -p android/app/src/main/res/mipmap-xhdpi
+          mkdir -p android/app/src/main/res/mipmap-xxhdpi
+          mkdir -p android/app/src/main/res/mipmap-xxxhdpi
+          mkdir -p android/app/src/main/res/xml
+
+          cp assets/imagem_512x512-1.png android/app/src/main/res/mipmap-mdpi/ic_launcher.png
+          cp assets/imagem_512x512-1.png android/app/src/main/res/mipmap-hdpi/ic_launcher.png
+          cp assets/imagem_512x512-1.png android/app/src/main/res/mipmap-xhdpi/ic_launcher.png
+          cp assets/imagem_512x512-1.png android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png
+          cp assets/imagem_512x512-1.png android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+
+          cat << 'EOF' > android/app/src/main/res/xml/data_extraction_rules.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <data-extraction-rules>
+              <cloud-backup>
+                  <exclude domain="sharedpref" path="."/>
+              </cloud-backup>
+              <device-transfer>
+                  <exclude domain="sharedpref" path="."/>
+              </device-transfer>
+          </data-extraction-rules>
           EOF
+
+          cat << 'EOF' > android/app/src/main/res/xml/backup_rules.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <full-backup-content>
+              <exclude domain="sharedpref" path="."/>
+          </full-backup-content>
+          EOF
+
           python3 -c '
-          import os, re
           p = "android/app/src/main/AndroidManifest.xml"
-          txt = open(p).read()
-          perms = """    <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-              <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-              <uses-permission android:name="android.permission.WAKE_LOCK" />
-              <queries>
-                  <intent>
-                      <action android:name="android.intent.action.TTS_SERVICE" />
-                  </intent>
-                  <package android:name="com.google.android.tts" />
-              </queries>
-              <application"""
-          txt = txt.replace("<application", perms, 1)
-          svc = """        <meta-data android:name="com.google.android.gms.ads.APPLICATION_ID" android:value="ca-app-pub-3940256099942544~3347511713" />
-                  <service android:name=".WhatsAppNotificationService" android:label="AlertVoice" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" android:foregroundServiceType="specialUse" android:exported="true">
-                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Real-time voice announcer for incoming private chat and missed call notifications" />
+          s = open(p).read()
+          s = s.replace("android:label=\"zenovoice\"", "android:label=\"AlertVoice\"")
+          s = s.replace("<application", "<application android:allowBackup=\"false\" android:dataExtractionRules=\"@xml/data_extraction_rules\" android:fullBackupContent=\"@xml/backup_rules\"")
+          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+              <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+          """
+          s = s.replace("<application", perms + "<application")
+          comp = """        <meta-data
+                      android:name="com.google.android.gms.ads.APPLICATION_ID"
+                      android:value="ca-app-pub-1196327630205654~2733022113"/>
+                  <receiver android:name=".ExpiryAlarmReceiver" android:exported="false"/>
+                  <service
+                      android:name=".WhatsAppNotificationService"
+                      android:label="AlertVoice"
+                      android:foregroundServiceType="specialUse"
+                      android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+                      android:exported="true">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Real-time voice announcement of incoming private chat and missed call notifications"/>
                       <intent-filter>
-                          <action android:name="android.service.notification.NotificationListenerService" />
+                          <action android:name="android.service.notification.NotificationListenerService"/>
                       </intent-filter>
                   </service>
-                  <receiver android:name=".ExpiryAlarmReceiver" android:exported="true">
-                      <intent-filter>
-                          <action android:name="android.intent.action.BOOT_COMPLETED" />
-                      </intent-filter>
-                  </receiver>
               </application>"""
-          txt = txt.replace("</application>", svc, 1)
-          txt = re.sub(r"android:label=\"[^\"]+\"", "android:label=\"AlertVoice\"", txt, 1)
-          open(p, "w").write(txt)
-          bg = "android/app/build.gradle.kts"
-          if os.path.exists(bg):
-              bgt = open(bg).read()
-              bgt = bgt.replace("getByName(\"release\") {", "getByName(\"release\") {\n            proguardFiles(getDefaultProguardFile(\"proguard-android-optimize.txt\"), \"proguard-rules.pro\")")
-              open(bg, "w").write(bgt)
-          s = "android/settings.gradle.kts"
-          if os.path.exists(s):
-              st = open(s).read()
-              st = re.sub(r"id\(\"org\.jetbrains\.kotlin\.android\"\)\s+version\s+\"[^\"]+\"", "id(\"org.jetbrains.kotlin.android\") version \"2.1.0\"", st)
-              open(s, "w").write(st)
+          s = s.replace("</application>", comp)
+          open(p, "w").write(s)
           '
 
-      - name: Generate App Icon from Logo
+      - name: Decode Keystore and Configure Release Signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          python3 -m pip install Pillow
-          python3 -c '
-          from PIL import Image
-          import os
-          img = Image.open("assets/imagem_512x512-1.png").convert("RGBA")
-          sizes = {"mipmap-mdpi": 48, "mipmap-hdpi": 72, "mipmap-xhdpi": 96, "mipmap-xxhdpi": 144, "mipmap-xxxhdpi": 192}
-          for folder, sz in sizes.items():
-              path = f"android/app/src/main/res/{folder}"
-              os.makedirs(path, exist_ok=True)
-              img.resize((sz, sz), Image.LANCZOS).save(f"{path}/ic_launcher.png")
-          '
-
-      - name: Decode Keystore
-        run: |
-          echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > android/app/upload-keystore.jks
-          cat <<EOF > android/key.properties
-          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+            cat << EOF > android/key.properties
+          storePassword=$KEYSTORE_PASSWORD
+          keyPassword=$KEY_PASSWORD
+          keyAlias=$KEY_ALIAS
           storeFile=upload-keystore.jks
           EOF
+            python3 -c '
+          p = "android/app/build.gradle.kts"
+          s = open(p).read()
+          sign = """import java.util.Properties
+          import java.io.FileInputStream
+          val keystoreProperties = Properties()
+          val keystorePropertiesFile = rootProject.file("key.properties")
+          if (keystorePropertiesFile.exists()) {
+              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+          }
+          """
+          s = sign + s
+          cfg = """    signingConfigs {
+                  create("release") {
+                      keyAlias = keystoreProperties.getProperty("keyAlias")
+                      keyPassword = keystoreProperties.getProperty("keyPassword")
+                      storeFile = file(keystoreProperties.getProperty("storeFile"))
+                      storePassword = keystoreProperties.getProperty("storePassword")
+                  }
+              }
+              buildTypes {"""
+          s = s.replace("    buildTypes {", cfg)
+          s = s.replace("signingConfig = signingConfigs.getByName(\"debug\")", "signingConfig = signingConfigs.getByName(\"release\")")
+          open(p, "w").write(s)
+          '
+          fi
 
-      - name: Build Signed AAB and APK
+      - name: Build Signed App Bundle (AAB) and APK
         run: |
-          flutter pub get
           flutter build appbundle --release
           flutter build apk --release
 
-      - name: Upload Artifacts
+      - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: AlertVoice-Release
