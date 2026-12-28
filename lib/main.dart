@@ -272,7 +272,7 @@ class _BottomBannerWidgetState extends State<BottomBannerWidget> {
   void initState() {
     super.initState();
     _banner = BannerAd(
-      adUnitId: 'ca-app-pub-3940256099942544/6300978111',
+      adUnitId: 'ca-app-pub-1196327630205654/5033762722',
       size: AdSize.banner,
       request: const AdRequest(),
       listener: BannerAdListener(
@@ -696,7 +696,7 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     if (_preloadedAd != null || _isPreloading) return;
     _isPreloading = true;
     RewardedAd.load(
-      adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+      adUnitId: 'ca-app-pub-1196327630205654/1906549270',
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
@@ -753,7 +753,7 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     }
     setState(() => _loadingAd = true);
     RewardedAd.load(
-      adUnitId: 'ca-app-pub-3940256099942544/5224354917',
+      adUnitId: 'ca-app-pub-1196327630205654/1906549270',
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
