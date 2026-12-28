@@ -119,17 +119,12 @@ jobs:
           import textwrap
           p = "android/app/build.gradle.kts"
           s = open(p).read()
-          sign = textwrap.dedent("""\
-          import java.util.Properties
-          import java.io.FileInputStream
-          val keystoreProperties = Properties()
-          val keystorePropertiesFile = rootProject.file("key.properties")
-          if (keystorePropertiesFile.exists()) {
-              keystoreProperties.load(FileInputStream(keystorePropertiesFile))
-          }
-          """)
-          s = sign + s
           cfg = textwrap.dedent("""\
+              val keystoreProperties = java.util.Properties()
+              val keystorePropertiesFile = rootProject.file("key.properties")
+              if (keystorePropertiesFile.exists()) {
+                  keystoreProperties.load(java.io.FileInputStream(keystorePropertiesFile))
+              }
               signingConfigs {
                   create("release") {
                       keyAlias = keystoreProperties.getProperty("keyAlias")
