@@ -30,6 +30,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private var isTtsReady = false
     private val speechQueue = ConcurrentLinkedQueue<String>()
     private var isSpeaking = false
+    private var savedUserVolume = -1
     private var lastCallDedupKey = ""
     private var lastCallDedupTime = 0L
     private val senderLastMsgSpokenTime = ConcurrentHashMap<String, Long>()
@@ -42,7 +43,12 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     private val speechWatchdog = Runnable {
         if (isSpeaking) {
             isSpeaking = false
-            if (speechQueue.isEmpty()) releaseAudioDucking() else processNextInQueue()
+            if (speechQueue.isEmpty()) {
+                restoreUserVolume()
+                releaseAudioDucking()
+            } else {
+                processNextInQueue()
+            }
         }
     }
 
@@ -84,6 +90,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             } catch (_: Exception) {}
         }
     }
+
     private fun promoteToForeground() {
         try {
             val channelId = "alertvoice_fgs_channel"
@@ -160,6 +167,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                         mainHandler.removeCallbacks(speechWatchdog)
                         isSpeaking = false
                         if (speechQueue.isEmpty()) {
+                            restoreUserVolume()
                             releaseAudioDucking()
                         } else {
                             mainHandler.postDelayed({ processNextInQueue() }, 800L)
@@ -171,7 +179,12 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                     mainHandler.post {
                         mainHandler.removeCallbacks(speechWatchdog)
                         isSpeaking = false
-                        if (speechQueue.isEmpty()) releaseAudioDucking() else processNextInQueue()
+                        if (speechQueue.isEmpty()) {
+                            restoreUserVolume()
+                            releaseAudioDucking()
+                        } else {
+                            processNextInQueue()
+                        }
                     }
                 }
             })
@@ -204,6 +217,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             tts?.speak(" ", TextToSpeech.QUEUE_FLUSH, zeroParams, "warmup_svc")
         } catch (_: Exception) {}
     }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "ACTION_START_FOREGROUND" -> {
@@ -428,6 +442,30 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (!isSpeaking) processNextInQueue()
     }
 
+    private fun boostVolumeToMax() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (savedUserVolume < 0) savedUserVolume = cur
+            if (cur < max) {
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun restoreUserVolume() {
+        try {
+            if (savedUserVolume >= 0) {
+                val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                am.setStreamVolume(AudioManager.STREAM_MUSIC, savedUserVolume, 0)
+                savedUserVolume = -1
+            }
+        } catch (_: Exception) {
+            savedUserVolume = -1
+        }
+    }
+
     private fun requestAudioDucking() {
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -476,6 +514,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
     private fun processNextInQueue() {
         val nextPhrase = speechQueue.poll() ?: run {
+            restoreUserVolume()
             releaseAudioDucking()
             return
         }
@@ -484,6 +523,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
             putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
         }
+        boostVolumeToMax()
         requestAudioDucking()
         isSpeaking = true
         mainHandler.removeCallbacks(speechWatchdog)
@@ -496,6 +536,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         speechQueue.clear()
         tts?.stop()
         isSpeaking = false
+        restoreUserVolume()
         releaseAudioDucking()
     }
 
