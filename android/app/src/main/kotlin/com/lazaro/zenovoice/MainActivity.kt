@@ -68,16 +68,25 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun resolveVoiceLocale(prefs: android.content.SharedPreferences): Locale {
+        val voiceTag = prefs.getString("voice_lang", "") ?: ""
+        if (voiceTag.isNotEmpty()) {
+            val loc = Locale.forLanguageTag(voiceTag)
+            if (loc.language.isNotEmpty()) return loc
+        }
+        val lang = prefs.getString("app_lang", "en") ?: "en"
+        return when (lang) {
+            "pt" -> Locale("pt", "BR")
+            "es" -> Locale("es", "ES")
+            else -> Locale.US
+        }
+    }
+
     private fun configureAndWarmUpPreview() {
         if (!previewReady || previewTts == null) return
         try {
             val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
-            val lang = prefs.getString("app_lang", "en") ?: "en"
-            val locale = when (lang) {
-                "pt" -> Locale("pt", "BR")
-                "es" -> Locale("es", "ES")
-                else -> Locale.US
-            }
+            val locale = resolveVoiceLocale(prefs)
             previewTts?.language = locale
             selectInstantFemaleVoice(locale)
             previewTts?.setPitch(1.03f)
@@ -94,7 +103,6 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
             previewTts?.speak(" ", TextToSpeech.QUEUE_FLUSH, zeroParams, "warmup_real")
         } catch (_: Exception) {}
     }
-
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
@@ -156,16 +164,18 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                     val expiry = (call.argument<Number>("expiryMillis") ?: 0L).toLong()
                     val activated = (call.argument<Number>("activatedAt") ?: 0L).toLong()
                     val lang = call.argument<String>("lang") ?: "en"
+                    val voiceLang = call.argument<String>("voiceLang") ?: ""
                     val expTitle = call.argument<String>("expiredTitle") ?: "AlertVoice Paused • Time Expired"
                     val expBody = call.argument<String>("expiredBody") ?: "Tap to reactivate."
-                    prefs.edit()
+                    val editor = prefs.edit()
                         .putLong("expiry_millis", expiry)
                         .putLong("activated_at", activated)
                         .putBoolean("is_paused", false)
                         .putString("app_lang", lang)
                         .putString("expired_title", expTitle)
                         .putString("expired_body", expBody)
-                        .apply()
+                    if (voiceLang.isNotEmpty()) editor.putString("voice_lang", voiceLang)
+                    editor.apply()
                     if (expiry > System.currentTimeMillis()) {
                         ExpiryAlarmReceiver.scheduleExpiryAlarm(this, expiry)
                         rebindListener()
@@ -180,6 +190,12 @@ class MainActivity : FlutterActivity(), TextToSpeech.OnInitListener {
                 "syncLang" -> {
                     val lang = call.argument<String>("lang") ?: "en"
                     prefs.edit().putString("app_lang", lang).apply()
+                    configureAndWarmUpPreview()
+                    result.success(true)
+                }
+                "syncVoiceLang" -> {
+                    val voiceLang = call.argument<String>("voiceLang") ?: "en-US"
+                    prefs.edit().putString("voice_lang", voiceLang).apply()
                     configureAndWarmUpPreview()
                     result.success(true)
                 }
