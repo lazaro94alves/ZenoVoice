@@ -90,6 +90,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             } catch (_: Exception) {}
         }
     }
+
     private fun promoteToForeground() {
         try {
             val channelId = "alertvoice_fgs_channel"
@@ -186,16 +187,25 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         }
     }
 
+    private fun resolveServiceVoiceLocale(prefs: android.content.SharedPreferences): Locale {
+        val voiceTag = prefs.getString("voice_lang", "") ?: ""
+        if (voiceTag.isNotEmpty()) {
+            val loc = Locale.forLanguageTag(voiceTag)
+            if (loc.language.isNotEmpty()) return loc
+        }
+        val lang = prefs.getString("app_lang", "en") ?: "en"
+        return when (lang) {
+            "pt" -> Locale("pt", "BR")
+            "es" -> Locale("es", "ES")
+            else -> Locale.US
+        }
+    }
+
     private fun configureAndWarmUpServiceVoice() {
         if (!isTtsReady || tts == null) return
         try {
             val prefs = getSharedPreferences("AlertVoicePrefs", Context.MODE_PRIVATE)
-            val lang = prefs.getString("app_lang", "en") ?: "en"
-            val locale = when (lang) {
-                "pt" -> Locale("pt", "BR")
-                "es" -> Locale("es", "ES")
-                else -> Locale.US
-            }
+            val locale = resolveServiceVoiceLocale(prefs)
             tts?.language = locale
             selectBestFemaleVoice(locale)
             tts?.setPitch(1.03f)
@@ -212,6 +222,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             tts?.speak(" ", TextToSpeech.QUEUE_FLUSH, zeroParams, "warmup_svc")
         } catch (_: Exception) {}
     }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             "ACTION_START_FOREGROUND" -> {
@@ -298,6 +309,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
 
         if (!isAnyCall && postTime > 0L && activatedAt > 0L && postTime < (activatedAt - 2000L)) return
 
+
         if (lowerTitle == "você" || lowerTitle == "you" || lowerTitle == "tú") return
         if (lowerText.contains("procurando novas mensagens") || lowerText.contains("checking for new messages") ||
             lowerText.contains("buscando mensajes") || lowerText.contains("whatsapp web") ||
@@ -330,8 +342,9 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
         if (!isUnknown && cleanName.isEmpty()) return
 
         val senderKey = if (isUnknown) "UNKNOWN" else cleanName.lowercase()
-        val lang = prefs.getString("app_lang", "en") ?: "en"
-        val spokenText = buildSpokenPhrase(lang, cleanName, isUnknown, isVoiceCall, isVideoCall)
+        val voiceTag = prefs.getString("voice_lang", "")?.takeIf { it.isNotEmpty() }
+            ?: (prefs.getString("app_lang", "en") ?: "en")
+        val spokenText = buildSpokenPhrase(voiceTag, cleanName, isUnknown, isVoiceCall, isVideoCall)
         if (spokenText.isEmpty()) return
 
         if (isVoiceCall || isVideoCall) {
@@ -372,49 +385,56 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             .replace(Regex("\\s+"), " ")
             .trim()
     }
-
     private fun buildSpokenPhrase(
-        lang: String, cleanName: String,
+        voiceTag: String, cleanName: String,
         isUnknown: Boolean, isVoiceCall: Boolean, isVideoCall: Boolean
     ): String {
+        val base = voiceTag.lowercase().substringBefore("-")
         if (isUnknown) {
-            return when (lang) {
-                "pt" -> when {
-                    isVideoCall -> "Uma nova vídeo chamada desconhecida"
-                    isVoiceCall -> "Uma nova ligação desconhecida"
-                    else -> "Uma nova mensagem desconhecida"
-                }
-                "es" -> when {
-                    isVideoCall -> "Una nueva videollamada desconocida"
-                    isVoiceCall -> "Una nueva llamada desconocida"
-                    else -> "Un nuevo mensaje desconocido"
-                }
-                else -> when {
-                    isVideoCall -> "A new unknown video call"
-                    isVoiceCall -> "A new unknown call"
-                    else -> "A new unknown message"
-                }
+            return when (base) {
+                "pt" -> when { isVideoCall -> "Uma nova vídeo chamada desconhecida"; isVoiceCall -> "Uma nova ligação desconhecida"; else -> "Uma nova mensagem desconhecida" }
+                "es" -> when { isVideoCall -> "Una nueva videollamada desconocida"; isVoiceCall -> "Una nueva llamada desconocida"; else -> "Un nuevo mensaje desconocido" }
+                "fr" -> when { isVideoCall -> "Nouvel appel vidéo inconnu"; isVoiceCall -> "Nouvel appel inconnu"; else -> "Nouveau message inconnu" }
+                "de" -> when { isVideoCall -> "Neuer unbekannter Videoanruf"; isVoiceCall -> "Neuer unbekannter Anruf"; else -> "Neue unbekannte Nachricht" }
+                "it" -> when { isVideoCall -> "Nuova videochiamata sconosciuta"; isVoiceCall -> "Nuova chiamata sconosciuta"; else -> "Nuovo messaggio sconosciuto" }
+                "ru" -> when { isVideoCall -> "Новый неизвестный видеозвонок"; isVoiceCall -> "Новый неизвестный звонок"; else -> "Новое неизвестное сообщение" }
+                "ar" -> when { isVideoCall -> "مكالمة فيديو جديدة من رقم مجهول"; isVoiceCall -> "مكالمة جديدة من رقم مجهول"; else -> "رسالة جديدة من رقم مجهول" }
+                "hi" -> when { isVideoCall -> "अज्ञात नंबर से नया वीडियो कॉल"; isVoiceCall -> "अज्ञात नंबर से नया कॉल"; else -> "अज्ञात नंबर से नया संदेश" }
+                "ja" -> when { isVideoCall -> "非通知の新しいビデオ通話です"; isVoiceCall -> "非通知の新しい着信です"; else -> "非通知の新しいメッセージです" }
+                "ko" -> when { isVideoCall -> "알 수 없는 번호의 새 영상 통화"; isVoiceCall -> "알 수 없는 번호의 새 전화"; else -> "알 수 없는 번호의 새 메시지" }
+                "zh" -> when { isVideoCall -> "新的未知视频通话"; isVoiceCall -> "新的未知来电"; else -> "新的未知消息" }
+                "tr" -> when { isVideoCall -> "Bilinmeyen yeni görüntülü arama"; isVoiceCall -> "Bilinmeyen yeni arama"; else -> "Bilinmeyen yeni mesaj" }
+                "pl" -> when { isVideoCall -> "Nowe nieznane połączenie wideo"; isVoiceCall -> "Nowe nieznane połączenie"; else -> "Nowa nieznana wiadomość" }
+                "nl" -> when { isVideoCall -> "Nieuw onbekend videogesprek"; isVoiceCall -> "Nieuwe onbekende oproep"; else -> "Nieuw onbekend bericht" }
+                "id" -> when { isVideoCall -> "Panggilan video baru tidak dikenal"; isVoiceCall -> "Panggilan baru tidak dikenal"; else -> "Pesan baru tidak dikenal" }
+                "vi" -> when { isVideoCall -> "Cuộc gọi video mới từ số lạ"; isVoiceCall -> "Cuộc gọi mới từ số lạ"; else -> "Tin nhắn mới từ số lạ" }
+                "th" -> when { isVideoCall -> "สายวิดีโอใหม่จากหมายเลขที่ไม่รู้จัก"; isVoiceCall -> "สายเรียกเข้าใหม่จากหมายเลขที่ไม่รู้จัก"; else -> "ข้อความใหม่จากหมายเลขที่ไม่รู้จัก" }
+                "uk" -> when { isVideoCall -> "Новий невідомий відеодзвінок"; isVoiceCall -> "Новий невідомий дзвінок"; else -> "Нове невідоме повідомлення" }
+                else -> when { isVideoCall -> "A new unknown video call"; isVoiceCall -> "A new unknown call"; else -> "A new unknown message" }
             }
         }
-        return when (lang) {
-            "pt" -> when {
-                isVideoCall -> "Uma nova vídeo chamada de $cleanName"
-                isVoiceCall -> "Uma nova ligação de $cleanName"
-                else -> "Uma nova mensagem de $cleanName"
-            }
-            "es" -> when {
-                isVideoCall -> "Una nueva videollamada de $cleanName"
-                isVoiceCall -> "Una nueva llamada de $cleanName"
-                else -> "Un nuevo mensaje de $cleanName"
-            }
-            else -> when {
-                isVideoCall -> "A new video call from $cleanName"
-                isVoiceCall -> "A new call from $cleanName"
-                else -> "A new message from $cleanName"
-            }
+        return when (base) {
+            "pt" -> when { isVideoCall -> "Uma nova vídeo chamada de $cleanName"; isVoiceCall -> "Uma nova ligação de $cleanName"; else -> "Uma nova mensagem de $cleanName" }
+            "es" -> when { isVideoCall -> "Una nueva videollamada de $cleanName"; isVoiceCall -> "Una nueva llamada de $cleanName"; else -> "Un nuevo mensaje de $cleanName" }
+            "fr" -> when { isVideoCall -> "Nouvel appel vidéo de $cleanName"; isVoiceCall -> "Nouvel appel de $cleanName"; else -> "Nouveau message de $cleanName" }
+            "de" -> when { isVideoCall -> "Neuer Videoanruf von $cleanName"; isVoiceCall -> "Neuer Anruf von $cleanName"; else -> "Neue Nachricht von $cleanName" }
+            "it" -> when { isVideoCall -> "Nuova videochiamata da $cleanName"; isVoiceCall -> "Nuova chiamata da $cleanName"; else -> "Nuovo messaggio da $cleanName" }
+            "ru" -> when { isVideoCall -> "Новый видеозвонок от $cleanName"; isVoiceCall -> "Новый звонок от $cleanName"; else -> "Новое сообщение от $cleanName" }
+            "ar" -> when { isVideoCall -> "مكالمة فيديو جديدة من $cleanName"; isVoiceCall -> "مكالمة جديدة من $cleanName"; else -> "رسالة جديدة من $cleanName" }
+            "hi" -> when { isVideoCall -> "$cleanName से नया वीडियो कॉल"; isVoiceCall -> "$cleanName से नया कॉल"; else -> "$cleanName से नया संदेश" }
+            "ja" -> when { isVideoCall -> "${cleanName}さんからの新しいビデオ通話です"; isVoiceCall -> "${cleanName}さんからの新しい着信です"; else -> "${cleanName}さんからの新しいメッセージです" }
+            "ko" -> when { isVideoCall -> "${cleanName}님의 새 영상 통화"; isVoiceCall -> "${cleanName}님의 새 전화"; else -> "${cleanName}님의 새 메시지" }
+            "zh" -> when { isVideoCall -> "来自${cleanName}的新视频通话"; isVoiceCall -> "来自${cleanName}的新来电"; else -> "来自${cleanName}的新消息" }
+            "tr" -> when { isVideoCall -> "$cleanName kişisinden yeni görüntülü arama"; isVoiceCall -> "$cleanName kişisinden yeni arama"; else -> "$cleanName kişisinden yeni mesaj" }
+            "pl" -> when { isVideoCall -> "Nowe połączenie wideo od $cleanName"; isVoiceCall -> "Nowe połączenie od $cleanName"; else -> "Nowa wiadomość od $cleanName" }
+            "nl" -> when { isVideoCall -> "Nieuw videogesprek van $cleanName"; isVoiceCall -> "Nieuwe oproep van $cleanName"; else -> "Nieuw bericht van $cleanName" }
+            "id" -> when { isVideoCall -> "Panggilan video baru dari $cleanName"; isVoiceCall -> "Panggilan baru dari $cleanName"; else -> "Pesan baru dari $cleanName" }
+            "vi" -> when { isVideoCall -> "Cuộc gọi video mới từ $cleanName"; isVoiceCall -> "Cuộc gọi mới từ $cleanName"; else -> "Tin nhắn mới từ $cleanName" }
+            "th" -> when { isVideoCall -> "สายวิดีโอใหม่จาก $cleanName"; isVoiceCall -> "สายเรียกเข้าใหม่จาก $cleanName"; else -> "ข้อความใหม่จาก $cleanName" }
+            "uk" -> when { isVideoCall -> "Новий відеодзвінок від $cleanName"; isVoiceCall -> "Новий дзвінок від $cleanName"; else -> "Нове повідомлення від $cleanName" }
+            else -> when { isVideoCall -> "A new video call from $cleanName"; isVoiceCall -> "A new call from $cleanName"; else -> "A new message from $cleanName" }
         }
     }
-
     private fun waitForRingtoneAndSpeak(phrase: String) {
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (am.mode == AudioManager.MODE_RINGTONE || am.mode == AudioManager.MODE_IN_COMMUNICATION) {
@@ -431,9 +451,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
             if (savedUserVolume < 0) savedUserVolume = cur
-            if (cur < max) {
-                am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
-            }
+            if (cur < max) am.setStreamVolume(AudioManager.STREAM_MUSIC, max, 0)
         } catch (_: Exception) {}
     }
 
@@ -444,21 +462,14 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
                 am.setStreamVolume(AudioManager.STREAM_MUSIC, savedUserVolume, 0)
                 savedUserVolume = -1
             }
-        } catch (_: Exception) {
-            savedUserVolume = -1
-        }
+        } catch (_: Exception) { savedUserVolume = -1 }
     }
 
     private fun requestAudioDucking() {
         val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(attrs)
-                .build()
+            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).build()
             audioFocusRequest?.let { am.requestAudioFocus(it) }
         } else {
             @Suppress("DEPRECATION")
@@ -485,8 +496,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
             }
             val best = langVoices.firstOrNull {
                 val n = it.name.lowercase()
-                !it.isNetworkConnectionRequired &&
-                (n.contains("afs") || n.contains("ptd") || n.contains("sfg") || n.contains("tpf") || n.contains("ana") || n.contains("female"))
+                !it.isNetworkConnectionRequired && (n.contains("afs") || n.contains("ptd") || n.contains("sfg") || n.contains("tpf") || n.contains("ana") || n.contains("female"))
             } ?: langVoices.firstOrNull {
                 val n = it.name.lowercase()
                 !it.isNetworkConnectionRequired && !n.contains("male") && !n.contains("jab") && !n.contains("wrd")
@@ -496,11 +506,7 @@ class WhatsAppNotificationService : NotificationListenerService(), TextToSpeech.
     }
 
     private fun processNextInQueue() {
-        val nextPhrase = speechQueue.poll() ?: run {
-            restoreUserVolume()
-            releaseAudioDucking()
-            return
-        }
+        val nextPhrase = speechQueue.poll() ?: run { restoreUserVolume(); releaseAudioDucking(); return }
         if (!isTtsReady || tts == null) return
         val params = Bundle().apply {
             putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC)
