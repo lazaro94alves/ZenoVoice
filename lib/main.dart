@@ -45,10 +45,12 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
   }
 
   Future<void> _navigateToRenewalDirect() async {
-    final notifOk = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
-    final alertOk = await Permission.notification.isGranted;
-    final batteryOk = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
-    if (notifOk && alertOk && batteryOk) {
+    final checks = await Future.wait<bool>([
+      _channel.invokeMethod<bool>('isNotificationServiceEnabled').then((v) => v ?? false),
+      Permission.notification.isGranted,
+      _channel.invokeMethod<bool>('isBatteryUnrestricted').then((v) => v ?? false),
+    ]);
+    if (checks[0] && checks[1] && checks[2]) {
       _navKey.currentState?.pushAndRemoveUntil(
         MaterialPageRoute(
           builder: (_) => PlanActivationScreen(
@@ -67,13 +69,18 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
   }
 
   Future<void> _loadPrefs() async {
-    final prefs = await SharedPreferences.getInstance();
-    final expiry = await _channel.invokeMethod<int>('getTimerState') ?? 0;
-    final wantsRenewal = await _channel.invokeMethod<bool>('consumeOpenRenewal') ?? false;
-    final notifOk = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
-    final alertOk = await Permission.notification.isGranted;
-    final batteryOk = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
-    final allPerms = notifOk && alertOk && batteryOk;
+    final results = await Future.wait<dynamic>([
+      SharedPreferences.getInstance(),
+      _channel.invokeMethod<int>('getTimerState').then((v) => v ?? 0),
+      _channel.invokeMethod<bool>('consumeOpenRenewal').then((v) => v ?? false),
+      _channel.invokeMethod<bool>('isNotificationServiceEnabled').then((v) => v ?? false),
+      Permission.notification.isGranted,
+      _channel.invokeMethod<bool>('isBatteryUnrestricted').then((v) => v ?? false),
+    ]);
+    final prefs = results[0] as SharedPreferences;
+    final expiry = results[1] as int;
+    final wantsRenewal = results[2] as bool;
+    final allPerms = (results[3] as bool) && (results[4] as bool) && (results[5] as bool);
     unawaited(_channel.invokeMethod('setMediaVolume', {'level': 1.0}));
     if (mounted) {
       unawaited(precacheImage(const AssetImage('assets/imagem_512x512-1.png'), context));
@@ -127,18 +134,13 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_loaded) {
-      return MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: Scaffold(
-          backgroundColor: _isDark ? const Color(0xFF0B141A) : const Color(0xFFF4F7F6),
-          body: const SizedBox.shrink(),
-        ),
-      );
-    }
-    final isAlreadyActive = _initialExpiry > DateTime.now().millisecondsSinceEpoch;
     Widget homeScreen;
-    if (isAlreadyActive) {
+    if (!_loaded) {
+      homeScreen = const Scaffold(
+        backgroundColor: Color(0xFF0B141A),
+        body: SizedBox.shrink(),
+      );
+    } else if (_initialExpiry > DateTime.now().millisecondsSinceEpoch) {
       homeScreen = ActiveCountdownScreen(
         lang: _lang,
         voiceLang: _voiceLang,
@@ -179,6 +181,7 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
       theme: ThemeData(
         brightness: _isDark ? Brightness.dark : Brightness.light,
         scaffoldBackgroundColor: _isDark ? const Color(0xFF0B141A) : const Color(0xFFF4F7F6),
+        canvasColor: _isDark ? const Color(0xFF0B141A) : const Color(0xFFF4F7F6),
         colorScheme: ColorScheme.fromSeed(
           seedColor: const Color(0xFF25D366),
           brightness: _isDark ? Brightness.dark : Brightness.light,
@@ -1158,6 +1161,7 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     );
   }
 }
+
 class ActiveCountdownScreen extends StatefulWidget {
   final String lang;
   final String voiceLang;
@@ -1245,6 +1249,7 @@ class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
     final s = (diff % 60000) ~/ 1000;
     return '${d.toString().padLeft(2, '0')}d ${h.toString().padLeft(2, '0')}h ${m.toString().padLeft(2, '0')}m ${s.toString().padLeft(2, '0')}s';
   }
+
   Future<void> _stopAndNavigate({required bool expired, required bool goToWelcome}) async {
     _timer?.cancel();
     await _channel.invokeMethod('setTimerState', {
