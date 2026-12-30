@@ -26,6 +26,8 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
   String _voiceLang = 'en-US';
   bool _isDark = true;
   int _initialExpiry = 0;
+  bool _setupCompleted = false;
+  bool _hasPermissions = false;
   bool _openRenewalDirect = false;
   bool _loaded = false;
 
@@ -56,6 +58,7 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
             onLangChanged: _setLang,
             onVoiceLangChanged: _setVoiceLang,
             onToggleTheme: _toggleTheme,
+            onRestartSetup: _resetSetup,
           ),
         ),
         (_) => false,
@@ -67,26 +70,29 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
     final prefs = await SharedPreferences.getInstance();
     final expiry = await _channel.invokeMethod<int>('getTimerState') ?? 0;
     final wantsRenewal = await _channel.invokeMethod<bool>('consumeOpenRenewal') ?? false;
-    bool canOpenRenewal = false;
-    if (wantsRenewal) {
-      final notifOk = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
-      final alertOk = await Permission.notification.isGranted;
-      final batteryOk = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
-      canOpenRenewal = notifOk && alertOk && batteryOk;
-    }
+    final notifOk = await _channel.invokeMethod<bool>('isNotificationServiceEnabled') ?? false;
+    final alertOk = await Permission.notification.isGranted;
+    final batteryOk = await _channel.invokeMethod<bool>('isBatteryUnrestricted') ?? false;
+    final allPerms = notifOk && alertOk && batteryOk;
     unawaited(_channel.invokeMethod('setMediaVolume', {'level': 1.0}));
+    if (mounted) {
+      unawaited(precacheImage(const AssetImage('assets/imagem_512x512-1.png'), context));
+    }
     final savedLang = prefs.getString('app_lang') ?? 'en';
     final savedVoice = prefs.getString('voice_lang') ?? (savedLang == 'pt' ? 'pt-BR' : (savedLang == 'es' ? 'es-ES' : 'en-US'));
+    final doneSetup = prefs.getBool('setup_completed') ?? false;
+    if (!mounted) return;
     setState(() {
       _lang = savedLang;
       _voiceLang = savedVoice;
       _isDark = prefs.getBool('is_dark') ?? true;
       _initialExpiry = expiry;
-      _openRenewalDirect = canOpenRenewal;
+      _setupCompleted = doneSetup;
+      _hasPermissions = allPerms;
+      _openRenewalDirect = wantsRenewal && allPerms;
       _loaded = true;
     });
   }
-
   Future<void> _setLang(String code) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('app_lang', code);
@@ -99,6 +105,18 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
     await prefs.setString('voice_lang', voiceCode);
     await _channel.invokeMethod('syncVoiceLang', {'voiceLang': voiceCode});
     setState(() => _voiceLang = voiceCode);
+  }
+
+  Future<void> _completeSetup() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('setup_completed', true);
+    setState(() => _setupCompleted = true);
+  }
+
+  Future<void> _resetSetup() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('setup_completed', false);
+    setState(() => _setupCompleted = false);
   }
 
   Future<void> _toggleTheme() async {
@@ -129,8 +147,9 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
         onLangChanged: _setLang,
         onVoiceLangChanged: _setVoiceLang,
         onToggleTheme: _toggleTheme,
+        onRestartSetup: _resetSetup,
       );
-    } else if (_openRenewalDirect) {
+    } else if (_openRenewalDirect || (_setupCompleted && _hasPermissions)) {
       homeScreen = PlanActivationScreen(
         lang: _lang,
         voiceLang: _voiceLang,
@@ -138,6 +157,7 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
         onLangChanged: _setLang,
         onVoiceLangChanged: _setVoiceLang,
         onToggleTheme: _toggleTheme,
+        onRestartSetup: _resetSetup,
       );
     } else {
       homeScreen = WelcomeScreen(
@@ -146,6 +166,8 @@ class _AlertVoiceAppState extends State<AlertVoiceApp> {
         isDark: _isDark,
         onLangChanged: _setLang,
         onVoiceLangChanged: _setVoiceLang,
+        onSetupCompleted: _completeSetup,
+        onRestartSetup: _resetSetup,
         onToggleTheme: _toggleTheme,
       );
     }
@@ -386,12 +408,15 @@ class _BottomBannerWidgetState extends State<BottomBannerWidget> {
   }
 }
 
+
 class WelcomeScreen extends StatefulWidget {
   final String lang;
   final String voiceLang;
   final bool isDark;
   final Future<void> Function(String) onLangChanged;
   final Future<void> Function(String) onVoiceLangChanged;
+  final Future<void> Function() onSetupCompleted;
+  final Future<void> Function() onRestartSetup;
   final Future<void> Function() onToggleTheme;
 
   const WelcomeScreen({
@@ -401,6 +426,8 @@ class WelcomeScreen extends StatefulWidget {
     required this.isDark,
     required this.onLangChanged,
     required this.onVoiceLangChanged,
+    required this.onSetupCompleted,
+    required this.onRestartSetup,
     required this.onToggleTheme,
   });
 
@@ -518,6 +545,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     if (chosen == null || !mounted) return;
     setState(() => _curVoiceLang = chosen);
     await widget.onVoiceLangChanged(chosen);
+    await widget.onSetupCompleted();
     await _goNextAfterVoiceChosen();
   }
   Future<void> _goNextAfterVoiceChosen() async {
@@ -528,7 +556,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
 
     if (!mounted) return;
     if (notifOk && alertOk && batteryOk) {
-      Navigator.push(
+      Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (_) => PlanActivationScreen(
@@ -538,11 +566,12 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             onLangChanged: widget.onLangChanged,
             onVoiceLangChanged: widget.onVoiceLangChanged,
             onToggleTheme: widget.onToggleTheme,
+            onRestartSetup: widget.onRestartSetup,
           ),
         ),
       );
     } else {
-      Navigator.push(
+      Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (_) => PermissionsScreen(
@@ -552,6 +581,7 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
             onLangChanged: widget.onLangChanged,
             onVoiceLangChanged: widget.onVoiceLangChanged,
             onToggleTheme: widget.onToggleTheme,
+            onRestartSetup: widget.onRestartSetup,
           ),
         ),
       );
@@ -668,7 +698,6 @@ class _WelcomeScreenState extends State<WelcomeScreen> {
     );
   }
 }
-
 class PermissionsScreen extends StatefulWidget {
   final String lang;
   final String voiceLang;
@@ -676,6 +705,7 @@ class PermissionsScreen extends StatefulWidget {
   final Future<void> Function(String) onLangChanged;
   final Future<void> Function(String) onVoiceLangChanged;
   final Future<void> Function() onToggleTheme;
+  final Future<void> Function() onRestartSetup;
 
   const PermissionsScreen({
     super.key,
@@ -685,6 +715,7 @@ class PermissionsScreen extends StatefulWidget {
     required this.onLangChanged,
     required this.onVoiceLangChanged,
     required this.onToggleTheme,
+    required this.onRestartSetup,
   });
 
   @override
@@ -839,6 +870,7 @@ class _PermissionsScreenState extends State<PermissionsScreen> with WidgetsBindi
                                     onLangChanged: widget.onLangChanged,
                                     onVoiceLangChanged: widget.onVoiceLangChanged,
                                     onToggleTheme: widget.onToggleTheme,
+                                    onRestartSetup: widget.onRestartSetup,
                                   ),
                                 ),
                               )
@@ -864,6 +896,7 @@ class PlanActivationScreen extends StatefulWidget {
   final Future<void> Function(String) onLangChanged;
   final Future<void> Function(String) onVoiceLangChanged;
   final Future<void> Function() onToggleTheme;
+  final Future<void> Function() onRestartSetup;
 
   const PlanActivationScreen({
     super.key,
@@ -873,6 +906,7 @@ class PlanActivationScreen extends StatefulWidget {
     required this.onLangChanged,
     required this.onVoiceLangChanged,
     required this.onToggleTheme,
+    required this.onRestartSetup,
   });
 
   @override
@@ -1056,6 +1090,7 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
           onLangChanged: widget.onLangChanged,
           onVoiceLangChanged: widget.onVoiceLangChanged,
           onToggleTheme: widget.onToggleTheme,
+          onRestartSetup: widget.onRestartSetup,
         ),
       ),
       (_) => false,
@@ -1123,236 +1158,27 @@ class _PlanActivationScreenState extends State<PlanActivationScreen> {
     );
   }
 }
+name: zenovoice
+description: Hands-free voice reader for private chat notifications and missed calls.
+publish_to: 'none'
+version: 1.0.2+3
 
-class ActiveCountdownScreen extends StatefulWidget {
-  final String lang;
-  final String voiceLang;
-  final bool isDark;
-  final int initialExpiry;
-  final Future<void> Function(String) onLangChanged;
-  final Future<void> Function(String) onVoiceLangChanged;
-  final Future<void> Function() onToggleTheme;
+environment:
+  sdk: '>=3.4.0 <4.0.0'
 
-  const ActiveCountdownScreen({
-    super.key,
-    required this.lang,
-    required this.voiceLang,
-    required this.isDark,
-    required this.initialExpiry,
-    required this.onLangChanged,
-    required this.onVoiceLangChanged,
-    required this.onToggleTheme,
-  });
+dependencies:
+  flutter:
+    sdk: flutter
+  google_mobile_ads: ^5.2.0
+  shared_preferences: ^2.3.2
+  permission_handler: ^11.3.1
 
-  @override
-  State<ActiveCountdownScreen> createState() => _ActiveCountdownScreenState();
-}
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
 
-class _ActiveCountdownScreenState extends State<ActiveCountdownScreen> {
-  static const _channel = MethodChannel('com.lazaro.zenovoice/native');
-  late int _expiryMillis;
-  double _volume = 1.0;
-  bool _isPaused = false;
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    _expiryMillis = widget.initialExpiry;
-    _initScreenState();
-    _channel.setMethodCallHandler((call) async {
-      if (call.method == 'onSystemVolumeChanged' && mounted) {
-        final v = (call.arguments as num?)?.toDouble() ?? 1.0;
-        setState(() => _volume = v.clamp(0.0, 1.0));
-      }
-    });
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  Future<void> _initScreenState() async {
-    await _channel.invokeMethod('setMediaVolume', {'level': 1.0});
-    final paused = await _channel.invokeMethod<bool>('getPausedState') ?? false;
-    if (mounted) {
-      setState(() {
-        _volume = 1.0;
-        _isPaused = paused;
-      });
-    }
-  }
-
-  Future<void> _toggleTempPause() async {
-    final nextState = !_isPaused;
-    await _channel.invokeMethod('setPausedState', {'paused': nextState});
-    if (mounted) setState(() => _isPaused = nextState);
-  }
-
-  Future<void> _tick() async {
-    if (_expiryMillis > 0 && DateTime.now().millisecondsSinceEpoch >= _expiryMillis) {
-      await _stopAndNavigate(expired: true, goToWelcome: false);
-    } else if (mounted) {
-      setState(() {});
-    }
-  }
-
-  String _formatRemaining() {
-    final diff = _expiryMillis - DateTime.now().millisecondsSinceEpoch;
-    if (diff <= 0) return '00d 00h 00m 00s';
-    final d = diff ~/ 86400000;
-    final h = (diff % 86400000) ~/ 3600000;
-    final m = (diff % 3600000) ~/ 60000;
-    final s = (diff % 60000) ~/ 1000;
-    return '${d.toString().padLeft(2, '0')}d ${h.toString().padLeft(2, '0')}h ${m.toString().padLeft(2, '0')}m ${s.toString().padLeft(2, '0')}s';
-  }
-
-  Future<void> _stopAndNavigate({required bool expired, required bool goToWelcome}) async {
-    _timer?.cancel();
-    await _channel.invokeMethod('setTimerState', {
-      'expiryMillis': 0,
-      'activatedAt': 0,
-      'lang': widget.lang,
-      'voiceLang': widget.voiceLang,
-      'expiredTitle': AppStrings.t(widget.lang, 'expired_title'),
-      'expiredBody': AppStrings.t(widget.lang, 'expired_body'),
-    });
-    await _channel.invokeMethod('stopAllVoice');
-    if (expired) {
-      await _channel.invokeMethod('showSilentExpiredNotification', {
-        'title': AppStrings.t(widget.lang, 'expired_title'),
-        'body': AppStrings.t(widget.lang, 'expired_body'),
-      });
-    }
-    if (!mounted) return;
-    Navigator.pushAndRemoveUntil(
-      context,
-      MaterialPageRoute(
-        builder: (_) => goToWelcome
-            ? WelcomeScreen(
-                lang: widget.lang,
-                voiceLang: widget.voiceLang,
-                isDark: widget.isDark,
-                onLangChanged: widget.onLangChanged,
-                onVoiceLangChanged: widget.onVoiceLangChanged,
-                onToggleTheme: widget.onToggleTheme,
-              )
-            : PlanActivationScreen(
-                lang: widget.lang,
-                voiceLang: widget.voiceLang,
-                isDark: widget.isDark,
-                onLangChanged: widget.onLangChanged,
-                onVoiceLangChanged: widget.onVoiceLangChanged,
-                onToggleTheme: widget.onToggleTheme,
-              ),
-      ),
-      (_) => false,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('AlertVoice')),
-      body: SafeArea(
-        top: true,
-        bottom: true,
-        child: Column(
-          children: [
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Card(
-                    color: _isPaused ? Colors.blueGrey.shade800 : const Color(0xFF075E54),
-                    child: Padding(
-                      padding: const EdgeInsets.all(22),
-                      child: Column(
-                        children: [
-                          Icon(
-                            _isPaused ? Icons.voice_over_off : Icons.record_voice_over,
-                            size: 46,
-                            color: _isPaused ? Colors.amber : const Color(0xFF25D366),
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            AppStrings.t(widget.lang, _isPaused ? 'paused_title' : 'active_title'),
-                            style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: Colors.white),
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 6),
-                          Text(AppStrings.t(widget.lang, 'remaining'), style: const TextStyle(color: Colors.white70)),
-                          const SizedBox(height: 6),
-                          Text(_formatRemaining(), style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold, color: Color(0xFF25D366))),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    AppStrings.t(widget.lang, 'vol_tip'),
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFF25D366)),
-                  ),
-                  const SizedBox(height: 6),
-                  Text('${AppStrings.t(widget.lang, 'volume')}: ${(_volume * 100).round()}%'),
-                  Slider(
-                    value: _volume,
-                    activeColor: const Color(0xFF25D366),
-                    onChanged: (v) async {
-                      setState(() => _volume = v);
-                      await _channel.invokeMethod('setMediaVolume', {'level': v});
-                    },
-                  ),
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.volume_up),
-                    label: Text(AppStrings.t(widget.lang, 'test_voice')),
-                    onPressed: () => _channel.invokeMethod('testVoice', {'text': VoiceLanguages.testPhraseFor(widget.voiceLang)}),
-                  ),
-                  const SizedBox(height: 14),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _isPaused ? const Color(0xFF25D366) : Colors.amber.shade700,
-                      foregroundColor: Colors.black,
-                      minimumSize: const Size.fromHeight(50),
-                    ),
-                    icon: Icon(_isPaused ? Icons.play_arrow_rounded : Icons.pause_circle_filled),
-                    label: Text(
-                      AppStrings.t(widget.lang, _isPaused ? 'resume_temp' : 'pause_temp'),
-                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                    ),
-                    onPressed: _toggleTempPause,
-                  ),
-                  const SizedBox(height: 12),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF1E88E5),
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size.fromHeight(50),
-                    ),
-                    icon: const Icon(Icons.refresh_rounded),
-                    label: Text(
-                      AppStrings.t(widget.lang, 'restart_app'),
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                    ),
-                    onPressed: () => _stopAndNavigate(expired: false, goToWelcome: true),
-                  ),
-                  const SizedBox(height: 12),
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(50)),
-                    icon: const Icon(Icons.power_settings_new),
-                    label: Text(AppStrings.t(widget.lang, 'turn_off'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-                    onPressed: () => _stopAndNavigate(expired: false, goToWelcome: false),
-                  ),
-                ],
-              ),
-            ),
-            const Padding(padding: EdgeInsets.only(bottom: 6), child: BottomBannerWidget()),
-          ],
-        ),
-      ),
-    );
-  }
-}
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/imagem_512x512-1.png
