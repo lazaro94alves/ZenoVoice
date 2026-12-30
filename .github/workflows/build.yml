@@ -31,7 +31,7 @@ jobs:
           -keepclassmembers class * extends android.content.BroadcastReceiver { *; }
           EOF
           python3 -c '
-          import os, re
+          import os, re, glob
           p = "android/app/src/main/AndroidManifest.xml"
           txt = open(p).read()
           perms = """    <uses-permission android:name="android.permission.INTERNET" />
@@ -66,6 +66,14 @@ jobs:
           txt = txt.replace("</application>", svc, 1)
           txt = re.sub(r"android:label=\"[^\"]+\"", "android:label=\"AlertVoice\"", txt, 1)
           open(p, "w").write(txt)
+          for xml_path in glob.glob("android/app/src/main/res/**/launch_background.xml", recursive=True):
+              x = open(xml_path).read()
+              x = x.replace("@android:color/white", "#0B141A").replace("@android:color/black", "#0B141A")
+              open(xml_path, "w").write(x)
+          for st_path in glob.glob("android/app/src/main/res/**/styles.xml", recursive=True):
+              stx = open(st_path).read()
+              stx = stx.replace("Theme.Light.NoTitleBar", "Theme.Black.NoTitleBar")
+              open(st_path, "w").write(stx)
           bg = "android/app/build.gradle.kts"
           if os.path.exists(bg):
               bgt = open(bg).read()
