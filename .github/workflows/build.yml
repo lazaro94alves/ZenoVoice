@@ -73,6 +73,7 @@ jobs:
           for st_path in glob.glob("android/app/src/main/res/**/styles.xml", recursive=True):
               stx = open(st_path).read()
               stx = stx.replace("Theme.Light.NoTitleBar", "Theme.Black.NoTitleBar")
+              stx = stx.replace("?android:colorBackground", "@drawable/launch_background")
               open(st_path, "w").write(stx)
           bg = "android/app/build.gradle.kts"
           if os.path.exists(bg):
