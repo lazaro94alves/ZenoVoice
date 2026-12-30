@@ -1,7 +1,7 @@
 name: zenovoice
 description: Hands-free voice reader for private chat notifications and missed calls.
 publish_to: 'none'
-version: 1.0.1+2
+version: 1.0.2+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
